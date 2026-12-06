@@ -17,6 +17,7 @@ type Config struct {
     DBPassword string
     DBName     string
     DBSSLMode  string
+    JWTSecret  string
 }
 
 func LoadConfig() (*Config, error) {
@@ -34,6 +35,7 @@ func LoadConfig() (*Config, error) {
         DBPassword: os.Getenv("DB_PASSWORD"),
         DBName:     os.Getenv("DB_NAME"),
         DBSSLMode:  os.Getenv("DB_SSLMODE"),
+        JWTSecret:  os.Getenv("JWT_SECRET"),
     }
 
     if cfg.AppPort == "" ||
@@ -42,7 +44,8 @@ func LoadConfig() (*Config, error) {
         cfg.DBUser == "" ||
         cfg.DBPassword == "" ||
         cfg.DBName == "" ||
-        cfg.DBSSLMode == "" {
+        cfg.DBSSLMode == "" ||
+        cfg.JWTSecret == "" {
         return nil, fmt.Errorf("missing required environment configuration")
     }
 

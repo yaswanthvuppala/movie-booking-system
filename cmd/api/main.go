@@ -12,6 +12,9 @@ import (
 
 	"movie-booking-system/internal/config"
 	"movie-booking-system/internal/database"
+	"movie-booking-system/internal/handler"
+	"movie-booking-system/internal/repository"
+	"movie-booking-system/internal/service"
 )
 
 func main() {
@@ -26,7 +29,13 @@ func main() {
 	}
 	defer pool.Close()
 
+	userRepo := repository.NewUserRepo(pool)
+	authService := service.NewAuthService(userRepo, cfg.JWTSecret)
+	authHandler := handler.NewAuthHandler(authService)
+
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /auth/register", authHandler.Register)
+	mux.HandleFunc("POST /auth/login", authHandler.Login)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
