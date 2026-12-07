@@ -1,0 +1,212 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var (
+	ErrConflict          = errors.New("resource already exists")
+	ErrReferenceNotFound = errors.New("referenced resource not found")
+)
+
+type Movie struct {
+	ID              uuid.UUID  `json:"id"`
+	Title           string     `json:"title"`
+	Description     string     `json:"description,omitempty"`
+	DurationMinutes int        `json:"duration_minutes"`
+	Language        string     `json:"language"`
+	ReleaseDate     *time.Time `json:"release_date,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+}
+
+type Theatre struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Address   string    `json:"address"`
+	City      string    `json:"city"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Screen struct {
+	ID         uuid.UUID `json:"id"`
+	TheatreID  uuid.UUID `json:"theatre_id"`
+	ScreenName string    `json:"screen_name"`
+	Seats      []Seat    `json:"seats,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type Seat struct {
+	ID         uuid.UUID `json:"id"`
+	ScreenID   uuid.UUID `json:"screen_id"`
+	RowLabel   string    `json:"row_label"`
+	SeatNumber int       `json:"seat_number"`
+	SeatType   string    `json:"seat_type"`
+}
+
+type Show struct {
+	ID               uuid.UUID `json:"id"`
+	MovieID          uuid.UUID `json:"movie_id"`
+	ScreenID         uuid.UUID `json:"screen_id"`
+	StartTime        time.Time `json:"start_time"`
+	EndTime          time.Time `json:"end_time"`
+	SeatsInitialized int64     `json:"seats_initialized"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+type CreateMovieRequest struct {
+	Title           string  `json:"title"`
+	Description     string  `json:"description"`
+	DurationMinutes int     `json:"duration_minutes"`
+	Language        string  `json:"language"`
+	ReleaseDate     *string `json:"release_date"`
+}
+
+func (r *CreateMovieRequest) Validate() error {
+	r.Title = strings.TrimSpace(r.Title)
+	r.Description = strings.TrimSpace(r.Description)
+	r.Language = strings.TrimSpace(r.Language)
+
+	if r.Title == "" || len(r.Title) > 200 {
+		return errors.New("title is required and must be at most 200 characters")
+	}
+	if r.DurationMinutes <= 0 {
+		return errors.New("duration_minutes must be greater than 0")
+	}
+	if r.Language == "" || len(r.Language) > 50 {
+		return errors.New("language is required and must be at most 50 characters")
+	}
+	if r.ReleaseDate != nil {
+		trimmed := strings.TrimSpace(*r.ReleaseDate)
+		if trimmed == "" {
+			return errors.New("release_date cannot be empty when provided")
+		}
+		if _, err := time.Parse("2006-01-02", trimmed); err != nil {
+			return errors.New("release_date must be in YYYY-MM-DD format")
+		}
+		r.ReleaseDate = &trimmed
+	}
+	return nil
+}
+
+type CreateTheatreRequest struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	City    string `json:"city"`
+}
+
+func (r *CreateTheatreRequest) Validate() error {
+	r.Name = strings.TrimSpace(r.Name)
+	r.Address = strings.TrimSpace(r.Address)
+	r.City = strings.TrimSpace(r.City)
+
+	if r.Name == "" || len(r.Name) > 200 {
+		return errors.New("name is required and must be at most 200 characters")
+	}
+	if r.Address == "" {
+		return errors.New("address is required")
+	}
+	if r.City == "" || len(r.City) > 100 {
+		return errors.New("city is required and must be at most 100 characters")
+	}
+	return nil
+}
+
+type CreateSeatInput struct {
+	RowLabel   string `json:"row_label"`
+	SeatNumber int    `json:"seat_number"`
+	SeatType   string `json:"seat_type"`
+}
+
+type CreateScreenRequest struct {
+	TheatreID  uuid.UUID         `json:"theatre_id"`
+	ScreenName string            `json:"screen_name"`
+	Seats      []CreateSeatInput `json:"seats"`
+}
+
+func (r *CreateScreenRequest) Validate() error {
+	r.ScreenName = strings.TrimSpace(r.ScreenName)
+
+	if r.TheatreID == uuid.Nil {
+		return errors.New("theatre_id is required")
+	}
+	if r.ScreenName == "" || len(r.ScreenName) > 100 {
+		return errors.New("screen_name is required and must be at most 100 characters")
+	}
+
+	seen := make(map[string]struct{}, len(r.Seats))
+	for i := range r.Seats {
+		r.Seats[i].RowLabel = strings.TrimSpace(r.Seats[i].RowLabel)
+		r.Seats[i].SeatType = strings.TrimSpace(strings.ToLower(r.Seats[i].SeatType))
+
+		if r.Seats[i].RowLabel == "" || len(r.Seats[i].RowLabel) > 10 {
+			return fmt.Errorf("seats[%d].row_label is required and must be at most 10 characters", i)
+		}
+		if r.Seats[i].SeatNumber <= 0 {
+			return fmt.Errorf("seats[%d].seat_number must be greater than 0", i)
+		}
+		switch r.Seats[i].SeatType {
+		case "regular", "premium", "recliner":
+		default:
+			return fmt.Errorf("seats[%d].seat_type must be one of: regular, premium, recliner", i)
+		}
+
+		key := fmt.Sprintf("%s-%d", r.Seats[i].RowLabel, r.Seats[i].SeatNumber)
+		if _, exists := seen[key]; exists {
+			return fmt.Errorf("duplicate seat %s-%d in request", r.Seats[i].RowLabel, r.Seats[i].SeatNumber)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
+}
+
+type CreateShowRequest struct {
+	MovieID   uuid.UUID `json:"movie_id"`
+	ScreenID  uuid.UUID `json:"screen_id"`
+	StartTime time.Time `json:"start_time"`
+	EndTime   time.Time `json:"end_time"`
+	Price     *float64  `json:"price"`
+}
+
+func (r *CreateShowRequest) Validate() error {
+	if r.MovieID == uuid.Nil {
+		return errors.New("movie_id is required")
+	}
+	if r.ScreenID == uuid.Nil {
+		return errors.New("screen_id is required")
+	}
+	if r.StartTime.IsZero() {
+		return errors.New("start_time is required")
+	}
+	if r.EndTime.IsZero() {
+		return errors.New("end_time is required")
+	}
+	if !r.EndTime.After(r.StartTime) {
+		return errors.New("end_time must be after start_time")
+	}
+	if r.Price == nil || *r.Price < 0 {
+		return errors.New("price is required and must be >= 0")
+	}
+	return nil
+}
+
+type MovieRepository interface {
+	CreateMovie(ctx context.Context, req CreateMovieRequest) (*Movie, error)
+}
+
+type TheatreRepository interface {
+	CreateTheatre(ctx context.Context, req CreateTheatreRequest) (*Theatre, error)
+}
+
+type ScreenRepository interface {
+	CreateScreen(ctx context.Context, req CreateScreenRequest) (*Screen, error)
+}
+
+type ShowRepository interface {
+	CreateShow(ctx context.Context, req CreateShowRequest) (*Show, error)
+}

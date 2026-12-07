@@ -13,6 +13,7 @@ import (
 	"movie-booking-system/internal/config"
 	"movie-booking-system/internal/database"
 	"movie-booking-system/internal/handler"
+	"movie-booking-system/internal/middleware"
 	"movie-booking-system/internal/repository"
 	"movie-booking-system/internal/service"
 )
@@ -33,9 +34,24 @@ func main() {
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret)
 	authHandler := handler.NewAuthHandler(authService)
 
+	movieRepo := repository.NewMovieRepo(pool)
+	theatreRepo := repository.NewTheatreRepo(pool)
+	screenRepo := repository.NewScreenRepo(pool)
+	showRepo := repository.NewShowRepo(pool)
+	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, screenRepo, showRepo)
+
+	requireAuth := middleware.RequireAuth(authService)
+	adminOnly := func(h http.HandlerFunc) http.Handler {
+		return requireAuth(middleware.RequireAdmin(h))
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth/register", authHandler.Register)
 	mux.HandleFunc("POST /auth/login", authHandler.Login)
+	mux.Handle("POST /admin/movies", adminOnly(adminCatalogueHandler.CreateMovie))
+	mux.Handle("POST /admin/theatres", adminOnly(adminCatalogueHandler.CreateTheatre))
+	mux.Handle("POST /admin/screens", adminOnly(adminCatalogueHandler.CreateScreen))
+	mux.Handle("POST /admin/shows", adminOnly(adminCatalogueHandler.CreateShow))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
