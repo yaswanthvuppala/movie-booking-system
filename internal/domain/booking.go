@@ -19,6 +19,10 @@ const (
 var (
 	ErrSeatsUnavailable   = errors.New("one or more selected seats are unavailable")
 	ErrEmptySeatSelection = errors.New("at least one seat_id is required")
+	ErrBookingNotFound    = errors.New("booking not found")
+	ErrBookingForbidden   = errors.New("you do not have permission to access this booking")
+	ErrBookingExpired     = errors.New("booking hold has expired")
+	ErrBookingInvalidState = errors.New("booking cannot be modified in its current status")
 )
 
 type Booking struct {
@@ -28,7 +32,7 @@ type Booking struct {
 	SeatIDs     []uuid.UUID `json:"seat_ids"`
 	Status      string      `json:"status"`
 	TotalAmount float64     `json:"total_amount"`
-	ExpiresAt   time.Time   `json:"expires_at"`
+	ExpiresAt   *time.Time  `json:"expires_at,omitempty"`
 	CreatedAt   time.Time   `json:"created_at"`
 }
 
@@ -54,4 +58,7 @@ func (r *CreateBookingRequest) Validate() error {
 
 type BookingRepository interface {
 	HoldSeats(ctx context.Context, userID, showID uuid.UUID, seatIDs []uuid.UUID) (*Booking, error)
+	ConfirmBooking(ctx context.Context, userID, bookingID uuid.UUID) (*Booking, error)
+	CancelBooking(ctx context.Context, userID, bookingID uuid.UUID) (*Booking, error)
+	GetBookingByID(ctx context.Context, userID, bookingID uuid.UUID) (*Booking, error)
 }

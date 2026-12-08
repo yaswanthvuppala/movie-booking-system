@@ -30,3 +30,36 @@ func (s *BookingService) CreateBooking(ctx context.Context, userID, showID uuid.
 
 	return s.repo.HoldSeats(ctx, userID, showID, seatIDs)
 }
+
+func (s *BookingService) ConfirmBooking(ctx context.Context, userID, bookingID uuid.UUID) (*domain.Booking, error) {
+	if userID == uuid.Nil {
+		return nil, errors.New("user_id is required")
+	}
+	if bookingID == uuid.Nil {
+		return nil, errors.New("booking_id is required")
+	}
+
+	return s.repo.ConfirmBooking(ctx, userID, bookingID)
+}
+
+func (s *BookingService) CancelBooking(ctx context.Context, userID, bookingID uuid.UUID) (*domain.Booking, error) {
+	if userID == uuid.Nil {
+		return nil, errors.New("user_id is required")
+	}
+	if bookingID == uuid.Nil {
+		return nil, errors.New("booking_id is required")
+	}
+
+	return s.repo.CancelBooking(ctx, userID, bookingID)
+}
+
+func (s *BookingService) GetBookingByID(ctx context.Context, userID, bookingID uuid.UUID) (*domain.Booking, error) {
+	if userID == uuid.Nil {
+		return nil, errors.New("user_id is required")
+	}
+	if bookingID == uuid.Nil {
+		return nil, errors.New("booking_id is required")
+	}
+
+	return s.repo.GetBookingByID(ctx, userID, bookingID)
+}

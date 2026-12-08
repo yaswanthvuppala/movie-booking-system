@@ -2,11 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"movie-booking-system/internal/domain"
@@ -81,8 +83,8 @@ func (r *BookingRepo) HoldSeats(ctx context.Context, userID, showID uuid.UUID, s
 	totalAmount = math.Round(totalAmount*100) / 100
 
 	const insertBookingQuery = `
-		INSERT INTO bookings (user_id, show_id, status, total_amount)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO bookings (user_id, show_id, status, total_amount, seat_count)
+		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, created_at`
 
 	booking := &domain.Booking{
@@ -91,7 +93,7 @@ func (r *BookingRepo) HoldSeats(ctx context.Context, userID, showID uuid.UUID, s
 		SeatIDs:     heldSeatIDs,
 		Status:      domain.BookingStatusPending,
 		TotalAmount: totalAmount,
-		ExpiresAt:   expiresAt,
+		ExpiresAt:   &expiresAt,
 	}
 
 	err = tx.QueryRow(
@@ -101,9 +103,25 @@ func (r *BookingRepo) HoldSeats(ctx context.Context, userID, showID uuid.UUID, s
 		showID,
 		domain.BookingStatusPending,
 		totalAmount,
+		len(heldSeatIDs),
 	).Scan(&booking.ID, &booking.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create booking: %w", mapPgError(err))
+	}
+
+	batch := &pgx.Batch{}
+	for _, seatID := range heldSeatIDs {
+		batch.Queue(`INSERT INTO booking_seats (booking_id, seat_id) VALUES ($1, $2)`, booking.ID, seatID)
+	}
+	br := tx.SendBatch(ctx, batch)
+	for range heldSeatIDs {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
+			return nil, fmt.Errorf("insert booking seat: %w", mapPgError(err))
+		}
+	}
+	if err := br.Close(); err != nil {
+		return nil, fmt.Errorf("close booking seats batch: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -111,6 +129,268 @@ func (r *BookingRepo) HoldSeats(ctx context.Context, userID, showID uuid.UUID, s
 	}
 
 	return booking, nil
+}
+
+func (r *BookingRepo) ConfirmBooking(ctx context.Context, userID, bookingID uuid.UUID) (*domain.Booking, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin confirm booking tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	const lockBookingQuery = `
+		SELECT user_id, show_id, status, seat_count, total_amount::float8, created_at
+		FROM bookings
+		WHERE id = $1
+		FOR UPDATE`
+
+	var booking domain.Booking
+	booking.ID = bookingID
+	var seatCount int
+
+	err = tx.QueryRow(ctx, lockBookingQuery, bookingID).Scan(
+		&booking.UserID,
+		&booking.ShowID,
+		&booking.Status,
+		&seatCount,
+		&booking.TotalAmount,
+		&booking.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrBookingNotFound
+		}
+		return nil, fmt.Errorf("lock booking: %w", err)
+	}
+
+	if booking.UserID != userID {
+		return nil, domain.ErrBookingForbidden
+	}
+	if booking.Status != domain.BookingStatusPending {
+		return nil, domain.ErrBookingInvalidState
+	}
+
+	expectedSeatIDs, seatStrings, err := getBookingSeats(ctx, tx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := tx.Exec(ctx, "SAVEPOINT before_seat_update"); err != nil {
+		return nil, fmt.Errorf("create savepoint: %w", err)
+	}
+
+	const bookSeatsQuery = `
+		UPDATE show_seats
+		SET status = 'booked',
+		    held_by = NULL,
+		    held_until = NULL
+		WHERE show_id = $1
+		  AND held_by = $2
+		  AND status = 'held'
+		  AND held_until > now()
+		  AND seat_id = ANY($3::uuid[])
+		RETURNING seat_id`
+
+	rows, err := tx.Query(ctx, bookSeatsQuery, booking.ShowID, userID, seatStrings)
+	if err != nil {
+		return nil, fmt.Errorf("confirm show seats: %w", mapPgError(err))
+	}
+
+	bookedSeatIDs := make([]uuid.UUID, 0, seatCount)
+	for rows.Next() {
+		var seatID uuid.UUID
+		if err := rows.Scan(&seatID); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan booked seat: %w", err)
+		}
+		bookedSeatIDs = append(bookedSeatIDs, seatID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate booked seats: %w", err)
+	}
+	rows.Close()
+
+	if len(bookedSeatIDs) < seatCount {
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT before_seat_update"); err != nil {
+			return nil, fmt.Errorf("rollback savepoint: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE bookings SET status = $1 WHERE id = $2`, domain.BookingStatusExpired, bookingID); err != nil {
+			return nil, fmt.Errorf("mark booking expired: %w", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit expired booking: %w", err)
+		}
+		return nil, domain.ErrBookingExpired
+	}
+
+	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT before_seat_update"); err != nil {
+		return nil, fmt.Errorf("release savepoint: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE bookings SET status = $1 WHERE id = $2`, domain.BookingStatusConfirmed, bookingID); err != nil {
+		return nil, fmt.Errorf("mark booking confirmed: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit confirm booking tx: %w", err)
+	}
+
+	booking.Status = domain.BookingStatusConfirmed
+	booking.SeatIDs = expectedSeatIDs
+	return &booking, nil
+}
+
+func (r *BookingRepo) CancelBooking(ctx context.Context, userID, bookingID uuid.UUID) (*domain.Booking, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin cancel booking tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	const lockBookingQuery = `
+		SELECT user_id, show_id, status, total_amount::float8, created_at
+		FROM bookings
+		WHERE id = $1
+		FOR UPDATE`
+
+	var booking domain.Booking
+	booking.ID = bookingID
+
+	err = tx.QueryRow(ctx, lockBookingQuery, bookingID).Scan(
+		&booking.UserID,
+		&booking.ShowID,
+		&booking.Status,
+		&booking.TotalAmount,
+		&booking.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrBookingNotFound
+		}
+		return nil, fmt.Errorf("lock booking for cancel: %w", err)
+	}
+
+	if booking.UserID != userID {
+		return nil, domain.ErrBookingForbidden
+	}
+	if booking.Status != domain.BookingStatusPending && booking.Status != domain.BookingStatusConfirmed {
+		return nil, domain.ErrBookingInvalidState
+	}
+
+	seatIDs, seatStrings, err := getBookingSeats(ctx, tx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE bookings SET status = $1 WHERE id = $2`, domain.BookingStatusCancelled, bookingID); err != nil {
+		return nil, fmt.Errorf("cancel booking: %w", err)
+	}
+
+	if len(seatStrings) > 0 {
+		const releaseSeatsQuery = `
+			UPDATE show_seats
+			SET status = 'available',
+			    held_by = NULL,
+			    held_until = NULL
+			WHERE show_id = $1
+			  AND seat_id = ANY($2::uuid[])
+			  AND (
+			      (status = 'held' AND held_by = $3)
+			      OR status = 'booked'
+			  )`
+
+		if _, err := tx.Exec(ctx, releaseSeatsQuery, booking.ShowID, seatStrings, userID); err != nil {
+			return nil, fmt.Errorf("release show seats: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit cancel booking tx: %w", err)
+	}
+
+	booking.Status = domain.BookingStatusCancelled
+	booking.SeatIDs = seatIDs
+	return &booking, nil
+}
+
+func (r *BookingRepo) GetBookingByID(ctx context.Context, userID, bookingID uuid.UUID) (*domain.Booking, error) {
+	const query = `
+		SELECT id, user_id, show_id, status, total_amount::float8, created_at
+		FROM bookings
+		WHERE id = $1`
+
+	var booking domain.Booking
+	err := r.pool.QueryRow(ctx, query, bookingID).Scan(
+		&booking.ID,
+		&booking.UserID,
+		&booking.ShowID,
+		&booking.Status,
+		&booking.TotalAmount,
+		&booking.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrBookingNotFound
+		}
+		return nil, fmt.Errorf("get booking by id: %w", err)
+	}
+
+	if booking.UserID != userID {
+		return nil, domain.ErrBookingForbidden
+	}
+
+	seatIDs, seatStrings, err := getBookingSeats(ctx, r.pool, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	booking.SeatIDs = seatIDs
+
+	if booking.Status == domain.BookingStatusPending && len(seatStrings) > 0 {
+		var expiresAt *time.Time
+		const expiryQuery = `
+			SELECT MAX(held_until)
+			FROM show_seats
+			WHERE show_id = $1
+			  AND held_by = $2
+			  AND status = 'held'
+			  AND seat_id = ANY($3::uuid[])`
+		if err := r.pool.QueryRow(ctx, expiryQuery, booking.ShowID, userID, seatStrings).Scan(&expiresAt); err == nil {
+			booking.ExpiresAt = expiresAt
+		}
+	}
+
+	return &booking, nil
+}
+
+type seatQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func getBookingSeats(ctx context.Context, q seatQuerier, bookingID uuid.UUID) ([]uuid.UUID, []string, error) {
+	rows, err := q.Query(ctx, `SELECT seat_id FROM booking_seats WHERE booking_id = $1`, bookingID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("query booking seats: %w", err)
+	}
+
+	seatIDs := make([]uuid.UUID, 0)
+	seatStrings := make([]string, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, nil, fmt.Errorf("scan booking seat: %w", err)
+		}
+		seatIDs = append(seatIDs, id)
+		seatStrings = append(seatStrings, id.String())
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, fmt.Errorf("iterate booking seats: %w", err)
+	}
+	rows.Close()
+
+	return seatIDs, seatStrings, nil
 }
 
 func deduplicateSeatIDs(seatIDs []uuid.UUID) ([]uuid.UUID, []string) {
