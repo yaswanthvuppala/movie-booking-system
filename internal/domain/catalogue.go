@@ -41,6 +41,7 @@ type Theatre struct {
 	Address   string    `json:"address"`
 	City      string    `json:"city"`
 	Status    string    `json:"status"`
+	Screens   []Screen  `json:"screens,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -254,6 +255,8 @@ type TheatreRepository interface {
 	CreateTheatre(ctx context.Context, partnerID uuid.UUID, req CreateTheatreRequest) (*Theatre, error)
 	GetTheatreByID(ctx context.Context, theatreID uuid.UUID) (*Theatre, error)
 	UpdateTheatreStatus(ctx context.Context, theatreID uuid.UUID, status string) (*Theatre, error)
+	ListTheatresByPartner(ctx context.Context, partnerID uuid.UUID) ([]Theatre, error)
+	ListAllTheatres(ctx context.Context) ([]Theatre, error)
 }
 
 type ScreenRepository interface {

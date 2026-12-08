@@ -111,6 +111,22 @@ func (h *BookingHandler) GetBookingByID(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, booking)
 }
 
+func (h *BookingHandler) ListBookings(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	bookings, err := h.bookingService.ListBookings(r.Context(), userID)
+	if err != nil {
+		handleBookingError(w, err, "failed to list bookings")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"bookings": bookings})
+}
+
 func handleBookingError(w http.ResponseWriter, err error, fallbackMsg string) {
 	switch {
 	case errors.Is(err, domain.ErrSeatsUnavailable),

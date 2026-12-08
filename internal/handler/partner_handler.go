@@ -16,6 +16,22 @@ func NewPartnerHandler(partnerService *service.PartnerService) *PartnerHandler {
 	return &PartnerHandler{partnerService: partnerService}
 }
 
+func (h *PartnerHandler) ListTheatres(w http.ResponseWriter, r *http.Request) {
+	partnerID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	theatres, err := h.partnerService.ListMyTheatres(r.Context(), partnerID)
+	if err != nil {
+		handleRepoError(w, err, "failed to list theatres")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"theatres": theatres})
+}
+
 func (h *PartnerHandler) CreateTheatre(w http.ResponseWriter, r *http.Request) {
 	partnerID, ok := middleware.GetUserID(r.Context())
 	if !ok {

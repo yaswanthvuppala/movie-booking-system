@@ -61,4 +61,5 @@ type BookingRepository interface {
 	ConfirmBooking(ctx context.Context, userID, bookingID uuid.UUID) (*Booking, error)
 	CancelBooking(ctx context.Context, userID, bookingID uuid.UUID) (*Booking, error)
 	GetBookingByID(ctx context.Context, userID, bookingID uuid.UUID) (*Booking, error)
+	ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]Booking, error)
 }

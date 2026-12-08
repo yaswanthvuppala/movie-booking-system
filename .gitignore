@@ -1,3 +1,47 @@
+# Environment variables
 .env
+.env.*
+!.env.example
+
+# Go binaries and test/coverage artifacts
 bin/
 *.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+
+# Frontend (React / Vite / Node)
+node_modules/
+dist/
+build/
+.next/
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+
+# Frontend (React / Vite / Node)
+node_modules/
+dist/
+build/
+.next/
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
