@@ -13,6 +13,7 @@ import (
 var (
 	ErrConflict          = errors.New("resource already exists")
 	ErrReferenceNotFound = errors.New("referenced resource not found")
+	ErrNotFound          = errors.New("resource not found")
 )
 
 type Movie struct {
@@ -57,6 +58,31 @@ type Show struct {
 	EndTime          time.Time `json:"end_time"`
 	SeatsInitialized int64     `json:"seats_initialized"`
 	CreatedAt        time.Time `json:"created_at"`
+}
+
+type ShowDetails struct {
+	ID             uuid.UUID `json:"id"`
+	MovieID        uuid.UUID `json:"movie_id"`
+	ScreenID       uuid.UUID `json:"screen_id"`
+	ScreenName     string    `json:"screen_name"`
+	TheatreID      uuid.UUID `json:"theatre_id"`
+	TheatreName    string    `json:"theatre_name"`
+	TheatreAddress string    `json:"theatre_address"`
+	City           string    `json:"city"`
+	StartTime      time.Time `json:"start_time"`
+	EndTime        time.Time `json:"end_time"`
+}
+
+type ShowSeat struct {
+	ID         uuid.UUID  `json:"id"`
+	ShowID     uuid.UUID  `json:"show_id"`
+	SeatID     uuid.UUID  `json:"seat_id"`
+	RowLabel   string     `json:"row_label"`
+	SeatNumber int        `json:"seat_number"`
+	SeatType   string     `json:"seat_type"`
+	Status     string     `json:"status"`
+	Price      float64    `json:"price"`
+	HeldUntil  *time.Time `json:"held_until,omitempty"`
 }
 
 type CreateMovieRequest struct {
@@ -197,6 +223,7 @@ func (r *CreateShowRequest) Validate() error {
 
 type MovieRepository interface {
 	CreateMovie(ctx context.Context, req CreateMovieRequest) (*Movie, error)
+	ListMovies(ctx context.Context, city string) ([]Movie, error)
 }
 
 type TheatreRepository interface {
@@ -209,4 +236,6 @@ type ScreenRepository interface {
 
 type ShowRepository interface {
 	CreateShow(ctx context.Context, req CreateShowRequest) (*Show, error)
+	ListShowsByMovie(ctx context.Context, movieID uuid.UUID, city string) ([]ShowDetails, error)
+	ListSeatsByShow(ctx context.Context, showID uuid.UUID) ([]ShowSeat, error)
 }

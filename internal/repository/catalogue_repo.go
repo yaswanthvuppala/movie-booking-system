@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -48,6 +50,51 @@ func (r *MovieRepo) CreateMovie(ctx context.Context, req domain.CreateMovieReque
 	}
 
 	return &movie, nil
+}
+
+func (r *MovieRepo) ListMovies(ctx context.Context, city string) ([]domain.Movie, error) {
+	city = strings.TrimSpace(city)
+
+	const query = `
+		SELECT m.id, m.title, COALESCE(m.description, ''), m.duration_minutes, m.language, m.release_date, m.created_at
+		FROM movies m
+		WHERE $1 = '' OR EXISTS (
+			SELECT 1
+			FROM shows s
+			JOIN screens sc ON sc.id = s.screen_id
+			JOIN theatres t ON t.id = sc.theatre_id
+			WHERE s.movie_id = m.id
+			  AND LOWER(t.city) = LOWER($1)
+		)
+		ORDER BY m.release_date DESC NULLS LAST, m.title ASC`
+
+	rows, err := r.pool.Query(ctx, query, city)
+	if err != nil {
+		return nil, fmt.Errorf("list movies: %w", err)
+	}
+	defer rows.Close()
+
+	movies := make([]domain.Movie, 0)
+	for rows.Next() {
+		var m domain.Movie
+		if err := rows.Scan(
+			&m.ID,
+			&m.Title,
+			&m.Description,
+			&m.DurationMinutes,
+			&m.Language,
+			&m.ReleaseDate,
+			&m.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan movie: %w", err)
+		}
+		movies = append(movies, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate movies: %w", err)
+	}
+
+	return movies, nil
 }
 
 type TheatreRepo struct {
@@ -190,6 +237,117 @@ func (r *ShowRepo) CreateShow(ctx context.Context, req domain.CreateShowRequest)
 	}
 
 	return &show, nil
+}
+
+func (r *ShowRepo) ListShowsByMovie(ctx context.Context, movieID uuid.UUID, city string) ([]domain.ShowDetails, error) {
+	city = strings.TrimSpace(city)
+
+	var exists bool
+	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM movies WHERE id = $1)`, movieID).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("check movie exists: %w", err)
+	}
+	if !exists {
+		return nil, domain.ErrNotFound
+	}
+
+	const query = `
+		SELECT s.id, s.movie_id, s.screen_id, sc.screen_name,
+		       t.id, t.name, t.address, t.city,
+		       s.start_time, s.end_time
+		FROM shows s
+		JOIN screens sc ON sc.id = s.screen_id
+		JOIN theatres t ON t.id = sc.theatre_id
+		WHERE s.movie_id = $1
+		  AND ($2 = '' OR LOWER(t.city) = LOWER($2))
+		ORDER BY s.start_time ASC`
+
+	rows, err := r.pool.Query(ctx, query, movieID, city)
+	if err != nil {
+		return nil, fmt.Errorf("list shows by movie: %w", err)
+	}
+	defer rows.Close()
+
+	shows := make([]domain.ShowDetails, 0)
+	for rows.Next() {
+		var s domain.ShowDetails
+		if err := rows.Scan(
+			&s.ID,
+			&s.MovieID,
+			&s.ScreenID,
+			&s.ScreenName,
+			&s.TheatreID,
+			&s.TheatreName,
+			&s.TheatreAddress,
+			&s.City,
+			&s.StartTime,
+			&s.EndTime,
+		); err != nil {
+			return nil, fmt.Errorf("scan show details: %w", err)
+		}
+		shows = append(shows, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate shows: %w", err)
+	}
+
+	return shows, nil
+}
+
+func (r *ShowRepo) ListSeatsByShow(ctx context.Context, showID uuid.UUID) ([]domain.ShowSeat, error) {
+	var exists bool
+	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shows WHERE id = $1)`, showID).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("check show exists: %w", err)
+	}
+	if !exists {
+		return nil, domain.ErrNotFound
+	}
+
+	const query = `
+		SELECT ss.id, ss.show_id, ss.seat_id,
+		       st.row_label, st.seat_number, st.seat_type,
+		       CASE
+		           WHEN ss.status = 'held' AND ss.held_until < NOW() THEN 'available'
+		           ELSE ss.status
+		       END AS status,
+		       ss.price::float8,
+		       CASE
+		           WHEN ss.status = 'held' AND ss.held_until < NOW() THEN NULL
+		           ELSE ss.held_until
+		       END AS held_until
+		FROM show_seats ss
+		JOIN seats st ON st.id = ss.seat_id
+		WHERE ss.show_id = $1
+		ORDER BY st.row_label ASC, st.seat_number ASC`
+
+	rows, err := r.pool.Query(ctx, query, showID)
+	if err != nil {
+		return nil, fmt.Errorf("list seats by show: %w", err)
+	}
+	defer rows.Close()
+
+	seats := make([]domain.ShowSeat, 0)
+	for rows.Next() {
+		var seat domain.ShowSeat
+		if err := rows.Scan(
+			&seat.ID,
+			&seat.ShowID,
+			&seat.SeatID,
+			&seat.RowLabel,
+			&seat.SeatNumber,
+			&seat.SeatType,
+			&seat.Status,
+			&seat.Price,
+			&seat.HeldUntil,
+		); err != nil {
+			return nil, fmt.Errorf("scan show seat: %w", err)
+		}
+		seats = append(seats, seat)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate show seats: %w", err)
+	}
+
+	return seats, nil
 }
 
 func mapPgError(err error) error {

@@ -39,6 +39,7 @@ func main() {
 	screenRepo := repository.NewScreenRepo(pool)
 	showRepo := repository.NewShowRepo(pool)
 	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, screenRepo, showRepo)
+	browseHandler := handler.NewBrowseHandler(movieRepo, showRepo)
 
 	requireAuth := middleware.RequireAuth(authService)
 	adminOnly := func(h http.HandlerFunc) http.Handler {
@@ -48,6 +49,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth/register", authHandler.Register)
 	mux.HandleFunc("POST /auth/login", authHandler.Login)
+	mux.HandleFunc("GET /movies", browseHandler.ListMovies)
+	mux.HandleFunc("GET /movies/{id}/shows", browseHandler.ListMovieShows)
+	mux.HandleFunc("GET /shows/{id}/seats", browseHandler.ListShowSeats)
 	mux.Handle("POST /admin/movies", adminOnly(adminCatalogueHandler.CreateMovie))
 	mux.Handle("POST /admin/theatres", adminOnly(adminCatalogueHandler.CreateTheatre))
 	mux.Handle("POST /admin/screens", adminOnly(adminCatalogueHandler.CreateScreen))
