@@ -182,6 +182,89 @@ func (r *TheatreRepo) UpdateTheatreStatus(ctx context.Context, theatreID uuid.UU
 	return &theatre, nil
 }
 
+func (r *TheatreRepo) ListTheatresByPartner(ctx context.Context, partnerID uuid.UUID) ([]domain.Theatre, error) {
+	const query = `
+		SELECT id, partner_id, name, address, city, status, created_at
+		FROM theatres
+		WHERE partner_id = $1
+		ORDER BY created_at DESC`
+
+	rows, err := r.pool.Query(ctx, query, partnerID)
+	if err != nil {
+		return nil, fmt.Errorf("list partner theatres: %w", err)
+	}
+
+	theatres := make([]domain.Theatre, 0)
+	for rows.Next() {
+		var t domain.Theatre
+		if err := rows.Scan(&t.ID, &t.PartnerID, &t.Name, &t.Address, &t.City, &t.Status, &t.CreatedAt); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan theatre: %w", err)
+		}
+		theatres = append(theatres, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate partner theatres: %w", err)
+	}
+	rows.Close()
+
+	for i := range theatres {
+		sRows, err := r.pool.Query(
+			ctx,
+			`SELECT id, theatre_id, screen_name, created_at FROM screens WHERE theatre_id = $1 ORDER BY screen_name ASC`,
+			theatres[i].ID,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("list screens for theatre: %w", err)
+		}
+		screens := make([]domain.Screen, 0)
+		for sRows.Next() {
+			var sc domain.Screen
+			if err := sRows.Scan(&sc.ID, &sc.TheatreID, &sc.ScreenName, &sc.CreatedAt); err != nil {
+				sRows.Close()
+				return nil, fmt.Errorf("scan screen: %w", err)
+			}
+			screens = append(screens, sc)
+		}
+		if err := sRows.Err(); err != nil {
+			sRows.Close()
+			return nil, fmt.Errorf("iterate screens: %w", err)
+		}
+		sRows.Close()
+		theatres[i].Screens = screens
+	}
+
+	return theatres, nil
+}
+
+func (r *TheatreRepo) ListAllTheatres(ctx context.Context) ([]domain.Theatre, error) {
+	const query = `
+		SELECT id, partner_id, name, address, city, status, created_at
+		FROM theatres
+		ORDER BY (status = 'PENDING_APPROVAL') DESC, created_at DESC`
+
+	rows, err := r.pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list all theatres: %w", err)
+	}
+	defer rows.Close()
+
+	theatres := make([]domain.Theatre, 0)
+	for rows.Next() {
+		var t domain.Theatre
+		if err := rows.Scan(&t.ID, &t.PartnerID, &t.Name, &t.Address, &t.City, &t.Status, &t.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan theatre: %w", err)
+		}
+		theatres = append(theatres, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate theatres: %w", err)
+	}
+
+	return theatres, nil
+}
+
 type ScreenRepo struct {
 	pool *pgxpool.Pool
 }

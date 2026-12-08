@@ -363,6 +363,44 @@ func (r *BookingRepo) GetBookingByID(ctx context.Context, userID, bookingID uuid
 	return &booking, nil
 }
 
+func (r *BookingRepo) ListBookingsByUser(ctx context.Context, userID uuid.UUID) ([]domain.Booking, error) {
+	const query = `
+		SELECT id, user_id, show_id, status, total_amount::float8, created_at
+		FROM bookings
+		WHERE user_id = $1
+		ORDER BY created_at DESC`
+
+	rows, err := r.pool.Query(ctx, query, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list bookings: %w", err)
+	}
+
+	bookings := make([]domain.Booking, 0)
+	for rows.Next() {
+		var b domain.Booking
+		if err := rows.Scan(&b.ID, &b.UserID, &b.ShowID, &b.Status, &b.TotalAmount, &b.CreatedAt); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan booking: %w", err)
+		}
+		bookings = append(bookings, b)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate bookings: %w", err)
+	}
+	rows.Close()
+
+	for i := range bookings {
+		seatIDs, _, err := getBookingSeats(ctx, r.pool, bookings[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		bookings[i].SeatIDs = seatIDs
+	}
+
+	return bookings, nil
+}
+
 type seatQuerier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }

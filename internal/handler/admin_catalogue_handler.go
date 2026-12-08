@@ -46,6 +46,16 @@ func (h *AdminCatalogueHandler) CreateMovie(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusCreated, movie)
 }
 
+func (h *AdminCatalogueHandler) ListTheatres(w http.ResponseWriter, r *http.Request) {
+	theatres, err := h.theatreRepo.ListAllTheatres(r.Context())
+	if err != nil {
+		handleRepoError(w, err, "failed to list theatres")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"theatres": theatres})
+}
+
 func (h *AdminCatalogueHandler) UpdateTheatreStatus(w http.ResponseWriter, r *http.Request) {
 	theatreID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {

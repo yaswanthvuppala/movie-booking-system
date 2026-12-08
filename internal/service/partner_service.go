@@ -27,6 +27,13 @@ func NewPartnerService(
 	}
 }
 
+func (s *PartnerService) ListMyTheatres(ctx context.Context, partnerID uuid.UUID) ([]domain.Theatre, error) {
+	if partnerID == uuid.Nil {
+		return nil, errors.New("partner_id is required")
+	}
+	return s.theatreRepo.ListTheatresByPartner(ctx, partnerID)
+}
+
 func (s *PartnerService) CreateTheatre(ctx context.Context, partnerID uuid.UUID, req domain.CreateTheatreRequest) (*domain.Theatre, error) {
 	if partnerID == uuid.Nil {
 		return nil, errors.New("partner_id is required")

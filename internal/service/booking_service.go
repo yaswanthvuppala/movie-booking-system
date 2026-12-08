@@ -63,3 +63,10 @@ func (s *BookingService) GetBookingByID(ctx context.Context, userID, bookingID u
 
 	return s.repo.GetBookingByID(ctx, userID, bookingID)
 }
+
+func (s *BookingService) ListBookings(ctx context.Context, userID uuid.UUID) ([]domain.Booking, error) {
+	if userID == uuid.Nil {
+		return nil, errors.New("user_id is required")
+	}
+	return s.repo.ListBookingsByUser(ctx, userID)
+}

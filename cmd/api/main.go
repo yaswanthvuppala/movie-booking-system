@@ -86,18 +86,21 @@ func main() {
 	mux.HandleFunc("GET /api/v1/shows/{id}/seats", browseHandler.ListShowSeats)
 
 	// Customer booking routes (/api/v1/...)
+	mux.Handle("GET /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.ListBookings))
 	mux.Handle("POST /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.CreateBooking))
 	mux.Handle("GET /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.GetBookingByID))
 	mux.Handle("POST /api/v1/bookings/{id}/confirm", withRole(domain.RoleCustomer, bookingHandler.ConfirmBooking))
 	mux.Handle("DELETE /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.CancelBooking))
 
 	// Partner theatre, screen, and show routes (/api/v1/partner/...)
+	mux.Handle("GET /api/v1/partner/theatres", withRole(domain.RolePartner, partnerHandler.ListTheatres))
 	mux.Handle("POST /api/v1/partner/theatres", withRole(domain.RolePartner, partnerHandler.CreateTheatre))
 	mux.Handle("POST /api/v1/partner/screens", withRole(domain.RolePartner, partnerHandler.CreateScreen))
 	mux.Handle("POST /api/v1/partner/shows", withRole(domain.RolePartner, partnerHandler.CreateShow))
 
 	// Platform admin routes (/api/v1/admin/...)
 	mux.Handle("POST /api/v1/admin/movies", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.CreateMovie))
+	mux.Handle("GET /api/v1/admin/theatres", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.ListTheatres))
 	mux.Handle("PATCH /api/v1/admin/theatres/{id}/status", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.UpdateTheatreStatus))
 
 	srv := &http.Server{
