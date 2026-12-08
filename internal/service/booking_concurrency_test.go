@@ -1,0 +1,390 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
+
+	"movie-booking-system/internal/domain"
+	"movie-booking-system/internal/repository"
+)
+
+func TestBookingConcurrency(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping PostgreSQL integration test in short mode")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	pool := openTestPool(t, ctx)
+	defer pool.Close()
+
+	bookingRepo := repository.NewBookingRepo(pool)
+	bookingService := NewBookingService(bookingRepo)
+
+	env := seedConcurrencyTestData(t, ctx, pool)
+
+	t.Run("TestConcurrentSingleSeatStampede", func(t *testing.T) {
+		resetShowSeats(t, ctx, pool, env.showID)
+
+		var wins int32
+		var conflicts int32
+		var unexpectedErrs int32
+
+		startCh := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(len(env.userIDs))
+
+		for _, uid := range env.userIDs {
+			userID := uid
+			go func() {
+				defer wg.Done()
+				<-startCh
+
+				_, err := bookingRepo.HoldSeats(ctx, userID, env.showID, []uuid.UUID{env.seatF7})
+				switch {
+				case err == nil:
+					atomic.AddInt32(&wins, 1)
+				case errors.Is(err, domain.ErrSeatsUnavailable):
+					atomic.AddInt32(&conflicts, 1)
+				default:
+					atomic.AddInt32(&unexpectedErrs, 1)
+					t.Errorf("unexpected HoldSeats error for user %s: %v", userID, err)
+				}
+			}()
+		}
+
+		// Release all 1,000 goroutines simultaneously.
+		close(startCh)
+		wg.Wait()
+
+		if got := atomic.LoadInt32(&unexpectedErrs); got != 0 {
+			t.Fatalf("expected 0 unexpected errors, got %d", got)
+		}
+		if got := atomic.LoadInt32(&wins); got != 1 {
+			t.Fatalf("expected atomic wins == 1, got %d", got)
+		}
+		if got := atomic.LoadInt32(&conflicts); got != 999 {
+			t.Fatalf("expected atomic conflicts == 999, got %d", got)
+		}
+	})
+
+	t.Run("TestAllOrNothingGroupHold", func(t *testing.T) {
+		resetShowSeats(t, ctx, pool, env.showID)
+
+		user1 := env.userIDs[0]
+		user2 := env.userIDs[1]
+
+		booking1, err := bookingRepo.HoldSeats(ctx, user1, env.showID, []uuid.UUID{env.seatF7})
+		if err != nil {
+			t.Fatalf("user 1 failed to hold F7: %v", err)
+		}
+		if booking1.Status != domain.BookingStatusPending {
+			t.Fatalf("expected user 1 booking status PENDING, got %s", booking1.Status)
+		}
+
+		_, err = bookingRepo.HoldSeats(ctx, user2, env.showID, []uuid.UUID{env.seatF6, env.seatF7})
+		if !errors.Is(err, domain.ErrSeatsUnavailable) {
+			t.Fatalf("expected ErrSeatsUnavailable for user 2, got %v", err)
+		}
+
+		var status string
+		var heldBy *uuid.UUID
+		var heldUntil *time.Time
+		err = pool.QueryRow(
+			ctx,
+			`SELECT status, held_by, held_until FROM show_seats WHERE show_id = $1 AND seat_id = $2`,
+			env.showID,
+			env.seatF6,
+		).Scan(&status, &heldBy, &heldUntil)
+		if err != nil {
+			t.Fatalf("failed to query seat F6: %v", err)
+		}
+		if status != "available" || heldBy != nil || heldUntil != nil {
+			t.Fatalf("expected seat F6 to remain available (held_by=nil, held_until=nil), got status=%s held_by=%v held_until=%v", status, heldBy, heldUntil)
+		}
+	})
+
+	t.Run("TestExpiredHoldMidPayment", func(t *testing.T) {
+		resetShowSeats(t, ctx, pool, env.showID)
+
+		user1 := env.userIDs[0]
+		user2 := env.userIDs[1]
+
+		booking1, err := bookingRepo.HoldSeats(ctx, user1, env.showID, []uuid.UUID{env.seatF7})
+		if err != nil {
+			t.Fatalf("user 1 failed to hold F7: %v", err)
+		}
+
+		// Force User 1's hold to expire in PostgreSQL.
+		if _, err := pool.Exec(
+			ctx,
+			`UPDATE show_seats SET held_until = now() - interval '1 minute' WHERE show_id = $1 AND seat_id = $2`,
+			env.showID,
+			env.seatF7,
+		); err != nil {
+			t.Fatalf("failed to expire hold in DB: %v", err)
+		}
+
+		booking2, err := bookingRepo.HoldSeats(ctx, user2, env.showID, []uuid.UUID{env.seatF7})
+		if err != nil {
+			t.Fatalf("user 2 failed to claim expired F7: %v", err)
+		}
+
+		// User 1 attempts to confirm after hold expiration and takeover.
+		_, err = bookingService.ConfirmBooking(ctx, user1, booking1.ID)
+		if !errors.Is(err, domain.ErrBookingExpired) {
+			t.Fatalf("expected ErrBookingExpired for user 1, got %v", err)
+		}
+
+		var booking1Status string
+		if err := pool.QueryRow(ctx, `SELECT status FROM bookings WHERE id = $1`, booking1.ID).Scan(&booking1Status); err != nil {
+			t.Fatalf("failed to verify booking1 status: %v", err)
+		}
+		if booking1Status != domain.BookingStatusExpired {
+			t.Fatalf("expected booking1 status EXPIRED in DB, got %s", booking1Status)
+		}
+
+		// User 2 confirms their valid hold.
+		confirmed, err := bookingService.ConfirmBooking(ctx, user2, booking2.ID)
+		if err != nil {
+			t.Fatalf("user 2 ConfirmBooking failed: %v", err)
+		}
+		if confirmed.Status != domain.BookingStatusConfirmed {
+			t.Fatalf("expected booking2 status CONFIRMED, got %s", confirmed.Status)
+		}
+
+		var seatStatus string
+		if err := pool.QueryRow(
+			ctx,
+			`SELECT status FROM show_seats WHERE show_id = $1 AND seat_id = $2`,
+			env.showID,
+			env.seatF7,
+		).Scan(&seatStatus); err != nil {
+			t.Fatalf("failed to verify F7 status: %v", err)
+		}
+		if seatStatus != "booked" {
+			t.Fatalf("expected F7 status booked, got %s", seatStatus)
+		}
+	})
+}
+
+type testSeed struct {
+	movieID   uuid.UUID
+	theatreID uuid.UUID
+	screenID  uuid.UUID
+	showID    uuid.UUID
+	seatF6    uuid.UUID
+	seatF7    uuid.UUID
+	userIDs   []uuid.UUID
+}
+
+func openTestPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	t.Helper()
+
+	connStr := os.Getenv("TEST_DATABASE_URL")
+	if connStr == "" {
+		_ = godotenv.Load("../../.env")
+
+		host := os.Getenv("DB_HOST")
+		port := os.Getenv("DB_PORT")
+		user := os.Getenv("DB_USER")
+		pass := os.Getenv("DB_PASSWORD")
+		name := os.Getenv("DB_NAME")
+		ssl := os.Getenv("DB_SSLMODE")
+		if host == "" || port == "" || user == "" || name == "" {
+			t.Skip("database configuration not found in TEST_DATABASE_URL or ../../.env")
+		}
+		if ssl == "" {
+			ssl = "disable"
+		}
+
+		u := url.URL{
+			Scheme: "postgres",
+			User:   url.UserPassword(user, pass),
+			Host:   net.JoinHostPort(host, port),
+			Path:   name,
+		}
+		q := u.Query()
+		q.Set("sslmode", ssl)
+		u.RawQuery = q.Encode()
+		connStr = u.String()
+	}
+
+	cfg, err := pgxpool.ParseConfig(connStr)
+	if err != nil {
+		t.Fatalf("failed to parse test database config: %v", err)
+	}
+	// Size pool below PostgreSQL default max_connections (100) while allowing high concurrency.
+	cfg.MaxConns = 50
+	cfg.MinConns = 5
+
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("failed to create test pool: %v", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		t.Fatalf("failed to ping test database: %v", err)
+	}
+	return pool
+}
+
+func seedConcurrencyTestData(t *testing.T, ctx context.Context, pool *pgxpool.Pool) testSeed {
+	t.Helper()
+
+	var seed testSeed
+	runTag := uuid.NewString()[:8]
+
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO movies (title, description, duration_minutes, language, release_date)
+		 VALUES ($1, 'Integration test movie', 120, 'English', '2026-01-01')
+		 RETURNING id`,
+		"Concurrency Test Movie "+runTag,
+	).Scan(&seed.movieID); err != nil {
+		t.Fatalf("seed movie: %v", err)
+	}
+
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO theatres (name, address, city)
+		 VALUES ($1, 'Test Address', 'TestCity')
+		 RETURNING id`,
+		"Test Theatre "+runTag,
+	).Scan(&seed.theatreID); err != nil {
+		t.Fatalf("seed theatre: %v", err)
+	}
+
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO screens (theatre_id, screen_name)
+		 VALUES ($1, 'Screen Test')
+		 RETURNING id`,
+		seed.theatreID,
+	).Scan(&seed.screenID); err != nil {
+		t.Fatalf("seed screen: %v", err)
+	}
+
+	// Seed 60 seats: rows A..F, seat numbers 1..10.
+	rows := []string{"A", "B", "C", "D", "E", "F"}
+	for _, rowLabel := range rows {
+		seatType := "regular"
+		if rowLabel == "E" || rowLabel == "F" {
+			seatType = "premium"
+		}
+		for num := 1; num <= 10; num++ {
+			var seatID uuid.UUID
+			if err := pool.QueryRow(
+				ctx,
+				`INSERT INTO seats (screen_id, row_label, seat_number, seat_type)
+				 VALUES ($1, $2, $3, $4)
+				 RETURNING id`,
+				seed.screenID, rowLabel, num, seatType,
+			).Scan(&seatID); err != nil {
+				t.Fatalf("seed seat %s%d: %v", rowLabel, num, err)
+			}
+			if rowLabel == "F" && num == 6 {
+				seed.seatF6 = seatID
+			}
+			if rowLabel == "F" && num == 7 {
+				seed.seatF7 = seatID
+			}
+		}
+	}
+
+	startTime := time.Now().UTC().Add(24 * time.Hour)
+	endTime := startTime.Add(2 * time.Hour)
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO shows (movie_id, screen_id, start_time, end_time)
+		 VALUES ($1, $2, $3, $4)
+		 RETURNING id`,
+		seed.movieID, seed.screenID, startTime, endTime,
+	).Scan(&seed.showID); err != nil {
+		t.Fatalf("seed show: %v", err)
+	}
+
+	if _, err := pool.Exec(
+		ctx,
+		`INSERT INTO show_seats (show_id, screen_id, seat_id, status, price)
+		 SELECT $2, screen_id, id, 'available', 250.00
+		 FROM seats
+		 WHERE screen_id = $1`,
+		seed.screenID, seed.showID,
+	); err != nil {
+		t.Fatalf("seed show_seats: %v", err)
+	}
+
+	// Bulk-seed 1,000 test users using CopyFrom.
+	const totalUsers = 1000
+	seed.userIDs = make([]uuid.UUID, totalUsers)
+	userRows := make([][]any, totalUsers)
+	for i := 0; i < totalUsers; i++ {
+		uid := uuid.New()
+		seed.userIDs[i] = uid
+		userRows[i] = []any{
+			uid,
+			fmt.Sprintf("Test User %d", i+1),
+			fmt.Sprintf("user_%s_%04d@test.local", runTag, i+1),
+			"not-used-in-concurrency-test",
+			domain.RoleCustomer,
+		}
+	}
+
+	if _, err := pool.CopyFrom(
+		ctx,
+		pgx.Identifier{"users"},
+		[]string{"id", "name", "email", "password_hash", "role"},
+		pgx.CopyFromRows(userRows),
+	); err != nil {
+		t.Fatalf("bulk seed 1000 users: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM bookings WHERE show_id = $1`, seed.showID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM show_seats WHERE show_id = $1`, seed.showID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM shows WHERE id = $1`, seed.showID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM theatres WHERE id = $1`, seed.theatreID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM movies WHERE id = $1`, seed.movieID)
+
+		userStrings := make([]string, len(seed.userIDs))
+		for i, id := range seed.userIDs {
+			userStrings[i] = id.String()
+		}
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM users WHERE id = ANY($1::uuid[])`, userStrings)
+	})
+
+	return seed
+}
+
+func resetShowSeats(t *testing.T, ctx context.Context, pool *pgxpool.Pool, showID uuid.UUID) {
+	t.Helper()
+
+	if _, err := pool.Exec(ctx, `DELETE FROM bookings WHERE show_id = $1`, showID); err != nil {
+		t.Fatalf("reset bookings: %v", err)
+	}
+	if _, err := pool.Exec(
+		ctx,
+		`UPDATE show_seats SET status = 'available', held_by = NULL, held_until = NULL WHERE show_id = $1`,
+		showID,
+	); err != nil {
+		t.Fatalf("reset show_seats: %v", err)
+	}
+}
