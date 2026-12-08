@@ -1,0 +1,450 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Movie Booking System API",
+    "version": "1.0.0",
+    "description": "REST API for movie browsing, showtimes, seat availability, authentication, and admin catalogue management."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "Local development server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" }
+        }
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "email": { "type": "string", "format": "email" },
+          "role": { "type": "string", "enum": ["customer", "admin"] },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "properties": {
+          "user": { "$ref": "#/components/schemas/User" },
+          "token": { "type": "string" }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["name", "email", "password"],
+        "properties": {
+          "name": { "type": "string", "example": "Alice" },
+          "email": { "type": "string", "format": "email", "example": "alice@example.com" },
+          "password": { "type": "string", "minLength": 8, "maxLength": 72, "example": "password123" }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email", "example": "alice@example.com" },
+          "password": { "type": "string", "example": "password123" }
+        }
+      },
+      "Movie": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "duration_minutes": { "type": "integer" },
+          "language": { "type": "string" },
+          "release_date": { "type": "string", "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateMovieRequest": {
+        "type": "object",
+        "required": ["title", "duration_minutes", "language"],
+        "properties": {
+          "title": { "type": "string", "maxLength": 200, "example": "Inception" },
+          "description": { "type": "string", "example": "Sci-fi thriller" },
+          "duration_minutes": { "type": "integer", "minimum": 1, "example": 148 },
+          "language": { "type": "string", "maxLength": 50, "example": "English" },
+          "release_date": { "type": "string", "format": "date", "example": "2010-07-16" }
+        }
+      },
+      "Theatre": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "address": { "type": "string" },
+          "city": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateTheatreRequest": {
+        "type": "object",
+        "required": ["name", "address", "city"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 200, "example": "PVR Icon" },
+          "address": { "type": "string", "example": "123 Main St" },
+          "city": { "type": "string", "maxLength": 100, "example": "Bangalore" }
+        }
+      },
+      "SeatInput": {
+        "type": "object",
+        "required": ["row_label", "seat_number", "seat_type"],
+        "properties": {
+          "row_label": { "type": "string", "maxLength": 10, "example": "A" },
+          "seat_number": { "type": "integer", "minimum": 1, "example": 1 },
+          "seat_type": { "type": "string", "enum": ["regular", "premium", "recliner"], "example": "regular" }
+        }
+      },
+      "Seat": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "screen_id": { "type": "string", "format": "uuid" },
+          "row_label": { "type": "string" },
+          "seat_number": { "type": "integer" },
+          "seat_type": { "type": "string", "enum": ["regular", "premium", "recliner"] }
+        }
+      },
+      "CreateScreenRequest": {
+        "type": "object",
+        "required": ["theatre_id", "screen_name"],
+        "properties": {
+          "theatre_id": { "type": "string", "format": "uuid" },
+          "screen_name": { "type": "string", "maxLength": 100, "example": "Screen 1" },
+          "seats": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SeatInput" }
+          }
+        }
+      },
+      "Screen": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "theatre_id": { "type": "string", "format": "uuid" },
+          "screen_name": { "type": "string" },
+          "seats": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Seat" }
+          },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateShowRequest": {
+        "type": "object",
+        "required": ["movie_id", "screen_id", "start_time", "end_time", "price"],
+        "properties": {
+          "movie_id": { "type": "string", "format": "uuid" },
+          "screen_id": { "type": "string", "format": "uuid" },
+          "start_time": { "type": "string", "format": "date-time", "example": "2026-12-10T18:00:00Z" },
+          "end_time": { "type": "string", "format": "date-time", "example": "2026-12-10T20:30:00Z" },
+          "price": { "type": "number", "minimum": 0, "example": 250.0 }
+        }
+      },
+      "Show": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "movie_id": { "type": "string", "format": "uuid" },
+          "screen_id": { "type": "string", "format": "uuid" },
+          "start_time": { "type": "string", "format": "date-time" },
+          "end_time": { "type": "string", "format": "date-time" },
+          "seats_initialized": { "type": "integer" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ShowDetails": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "movie_id": { "type": "string", "format": "uuid" },
+          "screen_id": { "type": "string", "format": "uuid" },
+          "screen_name": { "type": "string" },
+          "theatre_id": { "type": "string", "format": "uuid" },
+          "theatre_name": { "type": "string" },
+          "theatre_address": { "type": "string" },
+          "city": { "type": "string" },
+          "start_time": { "type": "string", "format": "date-time" },
+          "end_time": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ShowSeat": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "show_id": { "type": "string", "format": "uuid" },
+          "seat_id": { "type": "string", "format": "uuid" },
+          "row_label": { "type": "string" },
+          "seat_number": { "type": "integer" },
+          "seat_type": { "type": "string", "enum": ["regular", "premium", "recliner"] },
+          "status": { "type": "string", "enum": ["available", "held", "booked"] },
+          "price": { "type": "number" },
+          "held_until": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["System"],
+        "summary": "Health check",
+        "responses": {
+          "200": { "description": "Service and database are healthy" },
+          "503": { "description": "Database unreachable" }
+        }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a new customer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "User registered",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } }
+            }
+          },
+          "400": { "description": "Validation error" },
+          "409": { "description": "Email already registered" }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Login and receive JWT",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login successful",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } }
+            }
+          },
+          "401": { "description": "Invalid credentials" }
+        }
+      }
+    },
+    "/movies": {
+      "get": {
+        "tags": ["Browse"],
+        "summary": "List movies (optionally filtered by city)",
+        "parameters": [
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of movies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "movies": { "type": "array", "items": { "$ref": "#/components/schemas/Movie" } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/movies/{id}/shows": {
+      "get": {
+        "tags": ["Browse"],
+        "summary": "List shows for a movie",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of shows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "shows": { "type": "array", "items": { "$ref": "#/components/schemas/ShowDetails" } }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid movie id" },
+          "404": { "description": "Movie not found" }
+        }
+      }
+    },
+    "/shows/{id}/seats": {
+      "get": {
+        "tags": ["Browse"],
+        "summary": "List seats for a show",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ordered list of seats with effective availability",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "seats": { "type": "array", "items": { "$ref": "#/components/schemas/ShowSeat" } }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid show id" },
+          "404": { "description": "Show not found" }
+        }
+      }
+    },
+    "/admin/movies": {
+      "post": {
+        "tags": ["Admin Catalogue"],
+        "summary": "Create a movie",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CreateMovieRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Movie created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Movie" } } }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Admin access required" }
+        }
+      }
+    },
+    "/admin/theatres": {
+      "post": {
+        "tags": ["Admin Catalogue"],
+        "summary": "Create a theatre",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CreateTheatreRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Theatre created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Theatre" } } }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Admin access required" }
+        }
+      }
+    },
+    "/admin/screens": {
+      "post": {
+        "tags": ["Admin Catalogue"],
+        "summary": "Create a screen and optional seats",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CreateScreenRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Screen created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Screen" } } }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Admin access required" },
+          "404": { "description": "Theatre not found" },
+          "409": { "description": "Screen already exists" }
+        }
+      }
+    },
+    "/admin/shows": {
+      "post": {
+        "tags": ["Admin Catalogue"],
+        "summary": "Create a show and initialize show seats",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CreateShowRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Show created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Show" } } }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Admin access required" },
+          "404": { "description": "Movie or screen not found" }
+        }
+      }
+    }
+  }
+}
