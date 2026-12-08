@@ -6,27 +6,23 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"movie-booking-system/internal/domain"
 )
 
 type AdminCatalogueHandler struct {
 	movieRepo   domain.MovieRepository
 	theatreRepo domain.TheatreRepository
-	screenRepo  domain.ScreenRepository
-	showRepo    domain.ShowRepository
 }
 
 func NewAdminCatalogueHandler(
 	movieRepo domain.MovieRepository,
 	theatreRepo domain.TheatreRepository,
-	screenRepo domain.ScreenRepository,
-	showRepo domain.ShowRepository,
 ) *AdminCatalogueHandler {
 	return &AdminCatalogueHandler{
 		movieRepo:   movieRepo,
 		theatreRepo: theatreRepo,
-		screenRepo:  screenRepo,
-		showRepo:    showRepo,
 	}
 }
 
@@ -50,8 +46,14 @@ func (h *AdminCatalogueHandler) CreateMovie(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusCreated, movie)
 }
 
-func (h *AdminCatalogueHandler) CreateTheatre(w http.ResponseWriter, r *http.Request) {
-	var req domain.CreateTheatreRequest
+func (h *AdminCatalogueHandler) UpdateTheatreStatus(w http.ResponseWriter, r *http.Request) {
+	theatreID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid theatre id")
+		return
+	}
+
+	var req domain.UpdateTheatreStatusRequest
 	if err := decodeStrictJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -61,53 +63,13 @@ func (h *AdminCatalogueHandler) CreateTheatre(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	theatre, err := h.theatreRepo.CreateTheatre(r.Context(), req)
+	theatre, err := h.theatreRepo.UpdateTheatreStatus(r.Context(), theatreID, req.Status)
 	if err != nil {
-		handleRepoError(w, err, "failed to create theatre")
+		handleRepoError(w, err, "failed to update theatre status")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, theatre)
-}
-
-func (h *AdminCatalogueHandler) CreateScreen(w http.ResponseWriter, r *http.Request) {
-	var req domain.CreateScreenRequest
-	if err := decodeStrictJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := req.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	screen, err := h.screenRepo.CreateScreen(r.Context(), req)
-	if err != nil {
-		handleRepoError(w, err, "failed to create screen")
-		return
-	}
-
-	writeJSON(w, http.StatusCreated, screen)
-}
-
-func (h *AdminCatalogueHandler) CreateShow(w http.ResponseWriter, r *http.Request) {
-	var req domain.CreateShowRequest
-	if err := decodeStrictJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := req.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	show, err := h.showRepo.CreateShow(r.Context(), req)
-	if err != nil {
-		handleRepoError(w, err, "failed to create show")
-		return
-	}
-
-	writeJSON(w, http.StatusCreated, show)
+	writeJSON(w, http.StatusOK, theatre)
 }
 
 func decodeStrictJSON(r *http.Request, dst any) error {
@@ -125,9 +87,13 @@ func decodeStrictJSON(r *http.Request, dst any) error {
 
 func handleRepoError(w http.ResponseWriter, err error, fallbackMsg string) {
 	switch {
+	case errors.Is(err, domain.ErrForbidden):
+		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, domain.ErrTheatreNotActive):
+		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrConflict):
 		writeError(w, http.StatusConflict, "resource already exists")
-	case errors.Is(err, domain.ErrReferenceNotFound):
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrReferenceNotFound):
 		writeError(w, http.StatusNotFound, "referenced resource not found")
 	default:
 		writeError(w, http.StatusInternalServerError, fallbackMsg)

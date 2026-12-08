@@ -12,6 +12,7 @@ import (
 
 	"movie-booking-system/internal/config"
 	"movie-booking-system/internal/database"
+	"movie-booking-system/internal/domain"
 	"movie-booking-system/internal/handler"
 	"movie-booking-system/internal/middleware"
 	"movie-booking-system/internal/repository"
@@ -39,30 +40,23 @@ func main() {
 	screenRepo := repository.NewScreenRepo(pool)
 	showRepo := repository.NewShowRepo(pool)
 	bookingRepo := repository.NewBookingRepo(pool)
+
+	partnerService := service.NewPartnerService(theatreRepo, screenRepo, showRepo)
 	bookingService := service.NewBookingService(bookingRepo)
-	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, screenRepo, showRepo)
+
+	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo)
+	partnerHandler := handler.NewPartnerHandler(partnerService)
 	browseHandler := handler.NewBrowseHandler(movieRepo, showRepo)
 	bookingHandler := handler.NewBookingHandler(bookingService)
 
 	requireAuth := middleware.RequireAuth(authService)
-	adminOnly := func(h http.HandlerFunc) http.Handler {
-		return requireAuth(middleware.RequireAdmin(h))
+	withRole := func(role domain.Role, h http.HandlerFunc) http.Handler {
+		return requireAuth(middleware.RequireRoles(role)(h))
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /auth/register", authHandler.Register)
-	mux.HandleFunc("POST /auth/login", authHandler.Login)
-	mux.HandleFunc("GET /movies", browseHandler.ListMovies)
-	mux.HandleFunc("GET /movies/{id}/shows", browseHandler.ListMovieShows)
-	mux.HandleFunc("GET /shows/{id}/seats", browseHandler.ListShowSeats)
-	mux.Handle("POST /bookings", requireAuth(http.HandlerFunc(bookingHandler.CreateBooking)))
-	mux.Handle("GET /bookings/{id}", requireAuth(http.HandlerFunc(bookingHandler.GetBookingByID)))
-	mux.Handle("POST /bookings/{id}/confirm", requireAuth(http.HandlerFunc(bookingHandler.ConfirmBooking)))
-	mux.Handle("DELETE /bookings/{id}", requireAuth(http.HandlerFunc(bookingHandler.CancelBooking)))
-	mux.Handle("POST /admin/movies", adminOnly(adminCatalogueHandler.CreateMovie))
-	mux.Handle("POST /admin/theatres", adminOnly(adminCatalogueHandler.CreateTheatre))
-	mux.Handle("POST /admin/screens", adminOnly(adminCatalogueHandler.CreateScreen))
-	mux.Handle("POST /admin/shows", adminOnly(adminCatalogueHandler.CreateShow))
+
+	// Health
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -83,6 +77,28 @@ func main() {
 			"status": "ok",
 		})
 	})
+
+	// Public auth & browsing routes (/api/v1/...)
+	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
+	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
+	mux.HandleFunc("GET /api/v1/movies", browseHandler.ListMovies)
+	mux.HandleFunc("GET /api/v1/movies/{id}/shows", browseHandler.ListMovieShows)
+	mux.HandleFunc("GET /api/v1/shows/{id}/seats", browseHandler.ListShowSeats)
+
+	// Customer booking routes (/api/v1/...)
+	mux.Handle("POST /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.CreateBooking))
+	mux.Handle("GET /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.GetBookingByID))
+	mux.Handle("POST /api/v1/bookings/{id}/confirm", withRole(domain.RoleCustomer, bookingHandler.ConfirmBooking))
+	mux.Handle("DELETE /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.CancelBooking))
+
+	// Partner theatre, screen, and show routes (/api/v1/partner/...)
+	mux.Handle("POST /api/v1/partner/theatres", withRole(domain.RolePartner, partnerHandler.CreateTheatre))
+	mux.Handle("POST /api/v1/partner/screens", withRole(domain.RolePartner, partnerHandler.CreateScreen))
+	mux.Handle("POST /api/v1/partner/shows", withRole(domain.RolePartner, partnerHandler.CreateShow))
+
+	// Platform admin routes (/api/v1/admin/...)
+	mux.Handle("POST /api/v1/admin/movies", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.CreateMovie))
+	mux.Handle("PATCH /api/v1/admin/theatres/{id}/status", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.UpdateTheatreStatus))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.AppPort,

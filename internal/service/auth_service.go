@@ -17,8 +17,8 @@ import (
 var ErrInvalidToken = errors.New("invalid or expired token")
 
 type AuthClaims struct {
-	UserID uuid.UUID `json:"user_id"`
-	Role   string    `json:"role"`
+	UserID uuid.UUID   `json:"user_id"`
+	Role   domain.Role `json:"role"`
 	jwt.RegisteredClaims
 }
 

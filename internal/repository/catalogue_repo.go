@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -105,22 +106,77 @@ func NewTheatreRepo(pool *pgxpool.Pool) *TheatreRepo {
 	return &TheatreRepo{pool: pool}
 }
 
-func (r *TheatreRepo) CreateTheatre(ctx context.Context, req domain.CreateTheatreRequest) (*domain.Theatre, error) {
+func (r *TheatreRepo) CreateTheatre(ctx context.Context, partnerID uuid.UUID, req domain.CreateTheatreRequest) (*domain.Theatre, error) {
 	const query = `
-		INSERT INTO theatres (name, address, city)
-		VALUES ($1, $2, $3)
-		RETURNING id, name, address, city, created_at`
+		INSERT INTO theatres (partner_id, name, address, city, status)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, partner_id, name, address, city, status, created_at`
 
 	var theatre domain.Theatre
-	err := r.pool.QueryRow(ctx, query, req.Name, req.Address, req.City).Scan(
+	err := r.pool.QueryRow(ctx, query, partnerID, req.Name, req.Address, req.City, domain.TheatreStatusActive).Scan(
 		&theatre.ID,
+		&theatre.PartnerID,
 		&theatre.Name,
 		&theatre.Address,
 		&theatre.City,
+		&theatre.Status,
 		&theatre.CreatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create theatre: %w", mapPgError(err))
+	}
+
+	return &theatre, nil
+}
+
+func (r *TheatreRepo) GetTheatreByID(ctx context.Context, theatreID uuid.UUID) (*domain.Theatre, error) {
+	const query = `
+		SELECT id, partner_id, name, address, city, status, created_at
+		FROM theatres
+		WHERE id = $1`
+
+	var theatre domain.Theatre
+	err := r.pool.QueryRow(ctx, query, theatreID).Scan(
+		&theatre.ID,
+		&theatre.PartnerID,
+		&theatre.Name,
+		&theatre.Address,
+		&theatre.City,
+		&theatre.Status,
+		&theatre.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("get theatre by id: %w", err)
+	}
+
+	return &theatre, nil
+}
+
+func (r *TheatreRepo) UpdateTheatreStatus(ctx context.Context, theatreID uuid.UUID, status string) (*domain.Theatre, error) {
+	const query = `
+		UPDATE theatres
+		SET status = $2
+		WHERE id = $1
+		RETURNING id, partner_id, name, address, city, status, created_at`
+
+	var theatre domain.Theatre
+	err := r.pool.QueryRow(ctx, query, theatreID, status).Scan(
+		&theatre.ID,
+		&theatre.PartnerID,
+		&theatre.Name,
+		&theatre.Address,
+		&theatre.City,
+		&theatre.Status,
+		&theatre.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("update theatre status: %w", mapPgError(err))
 	}
 
 	return &theatre, nil
@@ -185,6 +241,33 @@ func (r *ScreenRepo) CreateScreen(ctx context.Context, req domain.CreateScreenRe
 	}
 
 	return &screen, nil
+}
+
+func (r *ScreenRepo) GetTheatreByScreenID(ctx context.Context, screenID uuid.UUID) (*domain.Theatre, error) {
+	const query = `
+		SELECT t.id, t.partner_id, t.name, t.address, t.city, t.status, t.created_at
+		FROM screens s
+		JOIN theatres t ON t.id = s.theatre_id
+		WHERE s.id = $1`
+
+	var theatre domain.Theatre
+	err := r.pool.QueryRow(ctx, query, screenID).Scan(
+		&theatre.ID,
+		&theatre.PartnerID,
+		&theatre.Name,
+		&theatre.Address,
+		&theatre.City,
+		&theatre.Status,
+		&theatre.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("get theatre by screen id: %w", err)
+	}
+
+	return &theatre, nil
 }
 
 type ShowRepo struct {

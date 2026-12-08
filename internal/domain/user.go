@@ -8,11 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const (
-	RoleCustomer = "customer"
-	RoleAdmin    = "admin"
-)
-
 var (
 	ErrEmailAlreadyExists = errors.New("email already exists")
 	ErrUserNotFound       = errors.New("user not found")
@@ -24,7 +19,7 @@ type User struct {
 	Name         string    `json:"name"`
 	Email        string    `json:"email"`
 	PasswordHash string    `json:"-"`
-	Role         string    `json:"role"`
+	Role         Role      `json:"role"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 

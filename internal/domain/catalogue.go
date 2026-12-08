@@ -10,10 +10,18 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	TheatreStatusPendingApproval = "PENDING_APPROVAL"
+	TheatreStatusActive          = "ACTIVE"
+	TheatreStatusSuspended       = "SUSPENDED"
+)
+
 var (
 	ErrConflict          = errors.New("resource already exists")
 	ErrReferenceNotFound = errors.New("referenced resource not found")
 	ErrNotFound          = errors.New("resource not found")
+	ErrForbidden         = errors.New("you do not have permission to manage this theatre")
+	ErrTheatreNotActive  = errors.New("theatre must be ACTIVE to perform this operation")
 )
 
 type Movie struct {
@@ -28,9 +36,11 @@ type Movie struct {
 
 type Theatre struct {
 	ID        uuid.UUID `json:"id"`
+	PartnerID uuid.UUID `json:"partner_id"`
 	Name      string    `json:"name"`
 	Address   string    `json:"address"`
 	City      string    `json:"city"`
+	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -221,17 +231,34 @@ func (r *CreateShowRequest) Validate() error {
 	return nil
 }
 
+type UpdateTheatreStatusRequest struct {
+	Status string `json:"status"`
+}
+
+func (r *UpdateTheatreStatusRequest) Validate() error {
+	r.Status = strings.TrimSpace(strings.ToUpper(r.Status))
+	switch r.Status {
+	case TheatreStatusPendingApproval, TheatreStatusActive, TheatreStatusSuspended:
+		return nil
+	default:
+		return errors.New("status must be one of: PENDING_APPROVAL, ACTIVE, SUSPENDED")
+	}
+}
+
 type MovieRepository interface {
 	CreateMovie(ctx context.Context, req CreateMovieRequest) (*Movie, error)
 	ListMovies(ctx context.Context, city string) ([]Movie, error)
 }
 
 type TheatreRepository interface {
-	CreateTheatre(ctx context.Context, req CreateTheatreRequest) (*Theatre, error)
+	CreateTheatre(ctx context.Context, partnerID uuid.UUID, req CreateTheatreRequest) (*Theatre, error)
+	GetTheatreByID(ctx context.Context, theatreID uuid.UUID) (*Theatre, error)
+	UpdateTheatreStatus(ctx context.Context, theatreID uuid.UUID, status string) (*Theatre, error)
 }
 
 type ScreenRepository interface {
 	CreateScreen(ctx context.Context, req CreateScreenRequest) (*Screen, error)
+	GetTheatreByScreenID(ctx context.Context, screenID uuid.UUID) (*Theatre, error)
 }
 
 type ShowRepository interface {

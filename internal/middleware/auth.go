@@ -25,9 +25,9 @@ func GetUserID(ctx context.Context) (uuid.UUID, bool) {
 	return id, ok
 }
 
-// GetUserRole retrieves the authenticated user's role from the request context.
-func GetUserRole(ctx context.Context) (string, bool) {
-	role, ok := ctx.Value(userRoleKey).(string)
+// GetUserRole retrieves the authenticated user's typed Role from the request context.
+func GetUserRole(ctx context.Context) (domain.Role, bool) {
+	role, ok := ctx.Value(userRoleKey).(domain.Role)
 	return role, ok
 }
 
@@ -61,21 +61,33 @@ func RequireAuth(authService *service.AuthService) func(http.Handler) http.Handl
 	}
 }
 
-// RequireAdmin ensures the authenticated user has the admin role.
-func RequireAdmin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		role, ok := GetUserRole(r.Context())
-		if !ok {
-			writeMiddlewareError(w, http.StatusUnauthorized, "authentication required")
-			return
-		}
-		if role != domain.RoleAdmin {
-			writeMiddlewareError(w, http.StatusForbidden, "admin access required")
-			return
-		}
+// RequireRoles ensures the authenticated user holds at least one of the allowed RBAC roles.
+func RequireRoles(roles ...domain.Role) func(http.Handler) http.Handler {
+	allowed := make(map[domain.Role]struct{}, len(roles))
+	for _, r := range roles {
+		allowed[r] = struct{}{}
+	}
 
-		next.ServeHTTP(w, r)
-	})
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			role, ok := GetUserRole(r.Context())
+			if !ok {
+				writeMiddlewareError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			if _, ok := allowed[role]; !ok {
+				writeMiddlewareError(w, http.StatusForbidden, "insufficient permissions")
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireAdmin ensures the authenticated user has the PLATFORM_ADMIN role.
+func RequireAdmin(next http.Handler) http.Handler {
+	return RequireRoles(domain.RolePlatformAdmin)(next)
 }
 
 func writeMiddlewareError(w http.ResponseWriter, status int, message string) {

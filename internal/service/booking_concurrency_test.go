@@ -184,6 +184,7 @@ func TestBookingConcurrency(t *testing.T) {
 
 type testSeed struct {
 	movieID   uuid.UUID
+	partnerID uuid.UUID
 	theatreID uuid.UUID
 	screenID  uuid.UUID
 	showID    uuid.UUID
@@ -249,6 +250,18 @@ func seedConcurrencyTestData(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	var seed testSeed
 	runTag := uuid.NewString()[:8]
 
+	seed.partnerID = uuid.New()
+	if _, err := pool.Exec(
+		ctx,
+		`INSERT INTO users (id, name, email, password_hash, role)
+		 VALUES ($1, 'Test Partner', $2, 'not-used-in-concurrency-test', $3)`,
+		seed.partnerID,
+		fmt.Sprintf("partner_%s@test.local", runTag),
+		string(domain.RolePartner),
+	); err != nil {
+		t.Fatalf("seed partner user: %v", err)
+	}
+
 	if err := pool.QueryRow(
 		ctx,
 		`INSERT INTO movies (title, description, duration_minutes, language, release_date)
@@ -261,9 +274,10 @@ func seedConcurrencyTestData(t *testing.T, ctx context.Context, pool *pgxpool.Po
 
 	if err := pool.QueryRow(
 		ctx,
-		`INSERT INTO theatres (name, address, city)
-		 VALUES ($1, 'Test Address', 'TestCity')
+		`INSERT INTO theatres (partner_id, name, address, city, status)
+		 VALUES ($1, $2, 'Test Address', 'TestCity', 'ACTIVE')
 		 RETURNING id`,
+		seed.partnerID,
 		"Test Theatre "+runTag,
 	).Scan(&seed.theatreID); err != nil {
 		t.Fatalf("seed theatre: %v", err)
@@ -341,7 +355,7 @@ func seedConcurrencyTestData(t *testing.T, ctx context.Context, pool *pgxpool.Po
 			fmt.Sprintf("Test User %d", i+1),
 			fmt.Sprintf("user_%s_%04d@test.local", runTag, i+1),
 			"not-used-in-concurrency-test",
-			domain.RoleCustomer,
+			string(domain.RoleCustomer),
 		}
 	}
 
@@ -364,10 +378,11 @@ func seedConcurrencyTestData(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM theatres WHERE id = $1`, seed.theatreID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM movies WHERE id = $1`, seed.movieID)
 
-		userStrings := make([]string, len(seed.userIDs))
-		for i, id := range seed.userIDs {
-			userStrings[i] = id.String()
+		userStrings := make([]string, 0, len(seed.userIDs)+1)
+		for _, id := range seed.userIDs {
+			userStrings = append(userStrings, id.String())
 		}
+		userStrings = append(userStrings, seed.partnerID.String())
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM users WHERE id = ANY($1::uuid[])`, userStrings)
 	})
 

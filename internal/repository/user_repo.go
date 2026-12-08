@@ -27,7 +27,7 @@ func (r *UserRepo) Create(ctx context.Context, user *domain.User) error {
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at`
 
-	err := r.pool.QueryRow(ctx, query, user.Name, user.Email, user.PasswordHash, user.Role).
+	err := r.pool.QueryRow(ctx, query, user.Name, user.Email, user.PasswordHash, string(user.Role)).
 		Scan(&user.ID, &user.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
