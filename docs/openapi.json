@@ -69,6 +69,7 @@
           "duration_minutes": { "type": "integer" },
           "language": { "type": "string" },
           "release_date": { "type": "string", "format": "date-time" },
+          "poster_url": { "type": "string", "format": "uri" },
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
@@ -80,7 +81,8 @@
           "description": { "type": "string", "example": "Sci-fi thriller" },
           "duration_minutes": { "type": "integer", "minimum": 1, "example": 148 },
           "language": { "type": "string", "maxLength": 50, "example": "English" },
-          "release_date": { "type": "string", "format": "date", "example": "2010-07-16" }
+          "release_date": { "type": "string", "format": "date", "example": "2010-07-16" },
+          "poster_url": { "type": "string", "format": "uri", "example": "https://example.com/posters/inception.jpg" }
         }
       },
       "Theatre": {

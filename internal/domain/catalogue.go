@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type Movie struct {
 	DurationMinutes int        `json:"duration_minutes"`
 	Language        string     `json:"language"`
 	ReleaseDate     *time.Time `json:"release_date,omitempty"`
+	PosterURL       string     `json:"poster_url,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 }
 
@@ -102,12 +104,14 @@ type CreateMovieRequest struct {
 	DurationMinutes int     `json:"duration_minutes"`
 	Language        string  `json:"language"`
 	ReleaseDate     *string `json:"release_date"`
+	PosterURL       string  `json:"poster_url"`
 }
 
 func (r *CreateMovieRequest) Validate() error {
 	r.Title = strings.TrimSpace(r.Title)
 	r.Description = strings.TrimSpace(r.Description)
 	r.Language = strings.TrimSpace(r.Language)
+	r.PosterURL = strings.TrimSpace(r.PosterURL)
 
 	if r.Title == "" || len(r.Title) > 200 {
 		return errors.New("title is required and must be at most 200 characters")
@@ -127,6 +131,17 @@ func (r *CreateMovieRequest) Validate() error {
 			return errors.New("release_date must be in YYYY-MM-DD format")
 		}
 		r.ReleaseDate = &trimmed
+	}
+	if r.PosterURL != "" {
+		if len(r.PosterURL) > 2048 {
+			return errors.New("poster_url must be at most 2048 characters")
+		}
+		if !strings.HasPrefix(r.PosterURL, "/uploads/") {
+			u, err := url.ParseRequestURI(r.PosterURL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return errors.New("poster_url must be a valid http, https, or /uploads/ URL")
+			}
+		}
 	}
 	return nil
 }
@@ -249,6 +264,7 @@ func (r *UpdateTheatreStatusRequest) Validate() error {
 type MovieRepository interface {
 	CreateMovie(ctx context.Context, req CreateMovieRequest) (*Movie, error)
 	ListMovies(ctx context.Context, city string) ([]Movie, error)
+	UpdatePosterURL(ctx context.Context, movieID uuid.UUID, posterURL string) (*Movie, error)
 }
 
 type TheatreRepository interface {

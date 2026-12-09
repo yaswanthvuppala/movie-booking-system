@@ -45,3 +45,5 @@ build/
 Thumbs.db
 .idea/
 .vscode/
+
+uploads/

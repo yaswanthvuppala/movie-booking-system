@@ -100,8 +100,12 @@ func main() {
 
 	// Platform admin routes (/api/v1/admin/...)
 	mux.Handle("POST /api/v1/admin/movies", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.CreateMovie))
+	mux.Handle("POST /api/v1/admin/movies/{id}/poster", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.UploadMoviePoster))
 	mux.Handle("GET /api/v1/admin/theatres", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.ListTheatres))
 	mux.Handle("PATCH /api/v1/admin/theatres/{id}/status", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.UpdateTheatreStatus))
+
+	// Local uploaded poster static serving
+	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("uploads"))))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.AppPort,

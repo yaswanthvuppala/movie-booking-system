@@ -24,9 +24,9 @@ func NewMovieRepo(pool *pgxpool.Pool) *MovieRepo {
 
 func (r *MovieRepo) CreateMovie(ctx context.Context, req domain.CreateMovieRequest) (*domain.Movie, error) {
 	const query = `
-		INSERT INTO movies (title, description, duration_minutes, language, release_date)
-		VALUES ($1, NULLIF($2, ''), $3, $4, $5::date)
-		RETURNING id, title, COALESCE(description, ''), duration_minutes, language, release_date, created_at`
+		INSERT INTO movies (title, description, duration_minutes, language, release_date, poster_url)
+		VALUES ($1, NULLIF($2, ''), $3, $4, $5::date, NULLIF($6, ''))
+		RETURNING id, title, COALESCE(description, ''), duration_minutes, language, release_date, COALESCE(poster_url, ''), created_at`
 
 	var movie domain.Movie
 	err := r.pool.QueryRow(
@@ -37,6 +37,7 @@ func (r *MovieRepo) CreateMovie(ctx context.Context, req domain.CreateMovieReque
 		req.DurationMinutes,
 		req.Language,
 		req.ReleaseDate,
+		req.PosterURL,
 	).Scan(
 		&movie.ID,
 		&movie.Title,
@@ -44,6 +45,7 @@ func (r *MovieRepo) CreateMovie(ctx context.Context, req domain.CreateMovieReque
 		&movie.DurationMinutes,
 		&movie.Language,
 		&movie.ReleaseDate,
+		&movie.PosterURL,
 		&movie.CreatedAt,
 	)
 	if err != nil {
@@ -57,7 +59,7 @@ func (r *MovieRepo) ListMovies(ctx context.Context, city string) ([]domain.Movie
 	city = strings.TrimSpace(city)
 
 	const query = `
-		SELECT m.id, m.title, COALESCE(m.description, ''), m.duration_minutes, m.language, m.release_date, m.created_at
+		SELECT m.id, m.title, COALESCE(m.description, ''), m.duration_minutes, m.language, m.release_date, COALESCE(m.poster_url, ''), m.created_at
 		FROM movies m
 		WHERE $1 = '' OR EXISTS (
 			SELECT 1
@@ -85,6 +87,7 @@ func (r *MovieRepo) ListMovies(ctx context.Context, city string) ([]domain.Movie
 			&m.DurationMinutes,
 			&m.Language,
 			&m.ReleaseDate,
+			&m.PosterURL,
 			&m.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan movie: %w", err)
@@ -96,6 +99,34 @@ func (r *MovieRepo) ListMovies(ctx context.Context, city string) ([]domain.Movie
 	}
 
 	return movies, nil
+}
+
+func (r *MovieRepo) UpdatePosterURL(ctx context.Context, movieID uuid.UUID, posterURL string) (*domain.Movie, error) {
+	const query = `
+		UPDATE movies
+		SET poster_url = $2
+		WHERE id = $1
+		RETURNING id, title, COALESCE(description, ''), duration_minutes, language, release_date, COALESCE(poster_url, ''), created_at`
+
+	var movie domain.Movie
+	err := r.pool.QueryRow(ctx, query, movieID, posterURL).Scan(
+		&movie.ID,
+		&movie.Title,
+		&movie.Description,
+		&movie.DurationMinutes,
+		&movie.Language,
+		&movie.ReleaseDate,
+		&movie.PosterURL,
+		&movie.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("update movie poster_url: %w", mapPgError(err))
+	}
+
+	return &movie, nil
 }
 
 type TheatreRepo struct {

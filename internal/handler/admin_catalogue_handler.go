@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 
 	"github.com/google/uuid"
 
@@ -44,6 +47,93 @@ func (h *AdminCatalogueHandler) CreateMovie(w http.ResponseWriter, r *http.Reque
 	}
 
 	writeJSON(w, http.StatusCreated, movie)
+}
+
+const maxPosterSize = 10 << 20 // 10 MB
+
+func (h *AdminCatalogueHandler) UploadMoviePoster(w http.ResponseWriter, r *http.Request) {
+	movieID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid movie id")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxPosterSize)
+	if err := r.ParseMultipartForm(maxPosterSize); err != nil {
+		writeError(w, http.StatusBadRequest, "file too large or invalid multipart form (max 10MB)")
+		return
+	}
+
+	file, _, err := r.FormFile("poster")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "poster file field is required")
+		return
+	}
+	defer file.Close()
+
+	header := make([]byte, 512)
+	n, err := io.ReadFull(file, header)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		writeError(w, http.StatusBadRequest, "failed to read uploaded file")
+		return
+	}
+	header = header[:n]
+
+	ext, ok := imageExtension(http.DetectContentType(header))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "poster must be a valid JPEG, PNG, or WebP image")
+		return
+	}
+
+	posterDir := filepath.Join("uploads", "posters")
+	if err := os.MkdirAll(posterDir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to prepare poster storage")
+		return
+	}
+
+	filename := uuid.NewString() + ext
+	dstPath := filepath.Join(posterDir, filename)
+
+	dst, err := os.Create(dstPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to store poster")
+		return
+	}
+
+	if _, err := io.Copy(dst, io.MultiReader(bytes.NewReader(header), file)); err != nil {
+		_ = dst.Close()
+		_ = os.Remove(dstPath)
+		writeError(w, http.StatusInternalServerError, "failed to write poster")
+		return
+	}
+	if err := dst.Close(); err != nil {
+		_ = os.Remove(dstPath)
+		writeError(w, http.StatusInternalServerError, "failed to finalize poster")
+		return
+	}
+
+	posterURL := "/uploads/posters/" + filename
+	movie, err := h.movieRepo.UpdatePosterURL(r.Context(), movieID, posterURL)
+	if err != nil {
+		_ = os.Remove(dstPath)
+		handleRepoError(w, err, "failed to save poster url")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, movie)
+}
+
+func imageExtension(contentType string) (string, bool) {
+	switch contentType {
+	case "image/jpeg":
+		return ".jpg", true
+	case "image/png":
+		return ".png", true
+	case "image/webp":
+		return ".webp", true
+	default:
+		return "", false
+	}
 }
 
 func (h *AdminCatalogueHandler) ListTheatres(w http.ResponseWriter, r *http.Request) {
