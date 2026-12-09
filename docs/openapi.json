@@ -3,7 +3,7 @@
   "info": {
     "title": "Movie Booking System API",
     "version": "1.0.0",
-    "description": "REST API for movie browsing, showtimes, seat availability, authentication, and admin catalogue management."
+    "description": "REST API for movie discovery, showtimes, seat availability, atomic seat holds/bookings, partner theatre management, and platform admin governance."
   },
   "servers": [
     {
@@ -32,7 +32,7 @@
           "id": { "type": "string", "format": "uuid" },
           "name": { "type": "string" },
           "email": { "type": "string", "format": "email" },
-          "role": { "type": "string", "enum": ["customer", "admin"] },
+          "role": { "type": "string", "enum": ["CUSTOMER", "PARTNER", "PLATFORM_ADMIN"] },
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
@@ -69,7 +69,7 @@
           "duration_minutes": { "type": "integer" },
           "language": { "type": "string" },
           "release_date": { "type": "string", "format": "date-time" },
-          "poster_url": { "type": "string", "format": "uri" },
+          "poster_url": { "type": "string" },
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
@@ -82,16 +82,19 @@
           "duration_minutes": { "type": "integer", "minimum": 1, "example": 148 },
           "language": { "type": "string", "maxLength": 50, "example": "English" },
           "release_date": { "type": "string", "format": "date", "example": "2010-07-16" },
-          "poster_url": { "type": "string", "format": "uri", "example": "https://example.com/posters/inception.jpg" }
+          "poster_url": { "type": "string", "example": "https://example.com/posters/inception.jpg" }
         }
       },
       "Theatre": {
         "type": "object",
         "properties": {
           "id": { "type": "string", "format": "uuid" },
+          "partner_id": { "type": "string", "format": "uuid" },
           "name": { "type": "string" },
           "address": { "type": "string" },
           "city": { "type": "string" },
+          "status": { "type": "string", "enum": ["PENDING_APPROVAL", "ACTIVE", "SUSPENDED"] },
+          "screens": { "type": "array", "items": { "$ref": "#/components/schemas/Screen" } },
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
@@ -100,8 +103,15 @@
         "required": ["name", "address", "city"],
         "properties": {
           "name": { "type": "string", "maxLength": 200, "example": "PVR Icon" },
-          "address": { "type": "string", "example": "123 Main St" },
+          "address": { "type": "string", "example": "123 MG Road" },
           "city": { "type": "string", "maxLength": 100, "example": "Bangalore" }
+        }
+      },
+      "UpdateTheatreStatusRequest": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": { "type": "string", "enum": ["PENDING_APPROVAL", "ACTIVE", "SUSPENDED"], "example": "ACTIVE" }
         }
       },
       "SeatInput": {
@@ -141,10 +151,7 @@
           "id": { "type": "string", "format": "uuid" },
           "theatre_id": { "type": "string", "format": "uuid" },
           "screen_name": { "type": "string" },
-          "seats": {
-            "type": "array",
-            "items": { "$ref": "#/components/schemas/Seat" }
-          },
+          "seats": { "type": "array", "items": { "$ref": "#/components/schemas/Seat" } },
           "created_at": { "type": "string", "format": "date-time" }
         }
       },
@@ -154,8 +161,8 @@
         "properties": {
           "movie_id": { "type": "string", "format": "uuid" },
           "screen_id": { "type": "string", "format": "uuid" },
-          "start_time": { "type": "string", "format": "date-time", "example": "2026-12-10T18:00:00Z" },
-          "end_time": { "type": "string", "format": "date-time", "example": "2026-12-10T20:30:00Z" },
+          "start_time": { "type": "string", "format": "date-time", "example": "2026-12-15T18:00:00Z" },
+          "end_time": { "type": "string", "format": "date-time", "example": "2026-12-15T20:30:00Z" },
           "price": { "type": "number", "minimum": 0, "example": 250.0 }
         }
       },
@@ -199,6 +206,31 @@
           "price": { "type": "number" },
           "held_until": { "type": "string", "format": "date-time" }
         }
+      },
+      "CreateBookingRequest": {
+        "type": "object",
+        "required": ["show_id", "seat_ids"],
+        "properties": {
+          "show_id": { "type": "string", "format": "uuid" },
+          "seat_ids": {
+            "type": "array",
+            "items": { "type": "string", "format": "uuid" },
+            "minItems": 1
+          }
+        }
+      },
+      "Booking": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "user_id": { "type": "string", "format": "uuid" },
+          "show_id": { "type": "string", "format": "uuid" },
+          "seat_ids": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+          "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "FAILED", "EXPIRED", "CANCELLED"] },
+          "total_amount": { "type": "number" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
       }
     }
   },
@@ -213,238 +245,295 @@
         }
       }
     },
-    "/auth/register": {
+    "/api/v1/auth/register": {
       "post": {
         "tags": ["Auth"],
         "summary": "Register a new customer",
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
-            }
-          }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegisterRequest" } } }
         },
         "responses": {
-          "201": {
-            "description": "User registered",
-            "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } }
-            }
-          },
+          "201": { "description": "User registered", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
           "400": { "description": "Validation error" },
           "409": { "description": "Email already registered" }
         }
       }
     },
-    "/auth/login": {
+    "/api/v1/auth/login": {
       "post": {
         "tags": ["Auth"],
         "summary": "Login and receive JWT",
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/LoginRequest" }
-            }
-          }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } }
         },
         "responses": {
-          "200": {
-            "description": "Login successful",
-            "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } }
-            }
-          },
+          "200": { "description": "Login successful", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuthResponse" } } } },
           "401": { "description": "Invalid credentials" }
         }
       }
     },
-    "/movies": {
+    "/api/v1/movies": {
       "get": {
-        "tags": ["Browse"],
-        "summary": "List movies (optionally filtered by city)",
+        "tags": ["Public Browse"],
+        "summary": "List movies (optional city filter)",
         "parameters": [
-          {
-            "name": "city",
-            "in": "query",
-            "required": false,
-            "schema": { "type": "string" }
-          }
+          { "name": "city", "in": "query", "required": false, "schema": { "type": "string" } }
         ],
         "responses": {
           "200": {
             "description": "List of movies",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "movies": { "type": "array", "items": { "$ref": "#/components/schemas/Movie" } }
-                  }
-                }
-              }
-            }
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "movies": { "type": "array", "items": { "$ref": "#/components/schemas/Movie" } } } } } }
           }
         }
       }
     },
-    "/movies/{id}/shows": {
+    "/api/v1/movies/{id}/shows": {
       "get": {
-        "tags": ["Browse"],
+        "tags": ["Public Browse"],
         "summary": "List shows for a movie",
         "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string", "format": "uuid" }
-          },
-          {
-            "name": "city",
-            "in": "query",
-            "required": false,
-            "schema": { "type": "string" }
-          }
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "city", "in": "query", "required": false, "schema": { "type": "string" } }
         ],
         "responses": {
           "200": {
             "description": "List of shows",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "shows": { "type": "array", "items": { "$ref": "#/components/schemas/ShowDetails" } }
-                  }
-                }
-              }
-            }
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "shows": { "type": "array", "items": { "$ref": "#/components/schemas/ShowDetails" } } } } } }
           },
           "400": { "description": "Invalid movie id" },
           "404": { "description": "Movie not found" }
         }
       }
     },
-    "/shows/{id}/seats": {
+    "/api/v1/shows/{id}/seats": {
       "get": {
-        "tags": ["Browse"],
+        "tags": ["Public Browse"],
         "summary": "List seats for a show",
         "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string", "format": "uuid" }
-          }
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
         ],
         "responses": {
           "200": {
-            "description": "Ordered list of seats with effective availability",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "seats": { "type": "array", "items": { "$ref": "#/components/schemas/ShowSeat" } }
-                  }
-                }
-              }
-            }
+            "description": "Ordered list of seats",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "seats": { "type": "array", "items": { "$ref": "#/components/schemas/ShowSeat" } } } } } }
           },
           "400": { "description": "Invalid show id" },
           "404": { "description": "Show not found" }
         }
       }
     },
-    "/admin/movies": {
+    "/api/v1/bookings": {
+      "get": {
+        "tags": ["Customer Bookings"],
+        "summary": "List current customer's bookings",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "List of customer bookings" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Customer role required" }
+        }
+      },
       "post": {
-        "tags": ["Admin Catalogue"],
-        "summary": "Create a movie",
+        "tags": ["Customer Bookings"],
+        "summary": "Hold seats and create PENDING booking (5-minute lock)",
         "security": [{ "BearerAuth": [] }],
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": { "schema": { "$ref": "#/components/schemas/CreateMovieRequest" } }
-          }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateBookingRequest" } } }
         },
         "responses": {
-          "201": {
-            "description": "Movie created",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Movie" } } }
-          },
+          "201": { "description": "Booking created (PENDING)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Booking" } } } },
           "400": { "description": "Validation error" },
           "401": { "description": "Unauthorized" },
-          "403": { "description": "Admin access required" }
+          "403": { "description": "Customer role required" },
+          "409": { "description": "Seats unavailable" }
         }
       }
     },
-    "/admin/theatres": {
-      "post": {
-        "tags": ["Admin Catalogue"],
-        "summary": "Create a theatre",
+    "/api/v1/bookings/{id}": {
+      "get": {
+        "tags": ["Customer Bookings"],
+        "summary": "Get booking by ID",
         "security": [{ "BearerAuth": [] }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": { "schema": { "$ref": "#/components/schemas/CreateTheatreRequest" } }
-          }
-        },
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
         "responses": {
-          "201": {
-            "description": "Theatre created",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Theatre" } } }
-          },
-          "400": { "description": "Validation error" },
-          "401": { "description": "Unauthorized" },
-          "403": { "description": "Admin access required" }
+          "200": { "description": "Booking details", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Booking" } } } },
+          "403": { "description": "Forbidden" },
+          "404": { "description": "Booking not found" }
+        }
+      },
+      "delete": {
+        "tags": ["Customer Bookings"],
+        "summary": "Cancel a booking and release seats",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Booking cancelled", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Booking" } } } },
+          "403": { "description": "Forbidden" },
+          "404": { "description": "Booking not found" },
+          "409": { "description": "Invalid booking state" }
         }
       }
     },
-    "/admin/screens": {
+    "/api/v1/bookings/{id}/confirm": {
       "post": {
-        "tags": ["Admin Catalogue"],
-        "summary": "Create a screen and optional seats",
+        "tags": ["Customer Bookings"],
+        "summary": "Confirm a PENDING booking",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Booking confirmed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Booking" } } } },
+          "403": { "description": "Forbidden" },
+          "404": { "description": "Booking not found" },
+          "409": { "description": "Booking hold expired or invalid state" }
+        }
+      }
+    },
+    "/api/v1/partner/theatres": {
+      "get": {
+        "tags": ["Partner"],
+        "summary": "List theatres owned by current partner",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Partner theatres" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Partner role required" }
+        }
+      },
+      "post": {
+        "tags": ["Partner"],
+        "summary": "Create a theatre owned by current partner",
         "security": [{ "BearerAuth": [] }],
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": { "schema": { "$ref": "#/components/schemas/CreateScreenRequest" } }
-          }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateTheatreRequest" } } }
         },
         "responses": {
-          "201": {
-            "description": "Screen created",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Screen" } } }
-          },
+          "201": { "description": "Theatre created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Theatre" } } } },
           "400": { "description": "Validation error" },
           "401": { "description": "Unauthorized" },
-          "403": { "description": "Admin access required" },
+          "403": { "description": "Partner role required" }
+        }
+      }
+    },
+    "/api/v1/partner/screens": {
+      "post": {
+        "tags": ["Partner"],
+        "summary": "Add a screen and seats to an owned ACTIVE theatre",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateScreenRequest" } } }
+        },
+        "responses": {
+          "201": { "description": "Screen created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Screen" } } } },
+          "400": { "description": "Validation error" },
+          "403": { "description": "Not owner or theatre not ACTIVE" },
           "404": { "description": "Theatre not found" },
           "409": { "description": "Screen already exists" }
         }
       }
     },
-    "/admin/shows": {
+    "/api/v1/partner/shows": {
       "post": {
-        "tags": ["Admin Catalogue"],
-        "summary": "Create a show and initialize show seats",
+        "tags": ["Partner"],
+        "summary": "Schedule a show on an owned ACTIVE theatre screen",
         "security": [{ "BearerAuth": [] }],
         "requestBody": {
           "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateShowRequest" } } }
+        },
+        "responses": {
+          "201": { "description": "Show created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Show" } } } },
+          "400": { "description": "Validation error" },
+          "403": { "description": "Not owner or theatre not ACTIVE" },
+          "404": { "description": "Movie or screen not found" }
+        }
+      }
+    },
+    "/api/v1/admin/movies": {
+      "post": {
+        "tags": ["Platform Admin"],
+        "summary": "Create a movie",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateMovieRequest" } } }
+        },
+        "responses": {
+          "201": { "description": "Movie created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Movie" } } } },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Platform admin role required" }
+        }
+      }
+    },
+    "/api/v1/admin/movies/{id}/poster": {
+      "post": {
+        "tags": ["Platform Admin"],
+        "summary": "Upload a movie poster image (JPEG, PNG, or WebP, max 10MB)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
           "content": {
-            "application/json": { "schema": { "$ref": "#/components/schemas/CreateShowRequest" } }
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["poster"],
+                "properties": {
+                  "poster": { "type": "string", "format": "binary" }
+                }
+              }
+            }
           }
         },
         "responses": {
-          "201": {
-            "description": "Show created",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Show" } } }
-          },
-          "400": { "description": "Validation error" },
-          "401": { "description": "Unauthorized" },
-          "403": { "description": "Admin access required" },
-          "404": { "description": "Movie or screen not found" }
+          "200": { "description": "Poster uploaded and movie updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Movie" } } } },
+          "400": { "description": "Invalid image or movie id" },
+          "403": { "description": "Platform admin role required" },
+          "404": { "description": "Movie not found" }
+        }
+      }
+    },
+    "/api/v1/admin/theatres": {
+      "get": {
+        "tags": ["Platform Admin"],
+        "summary": "List all theatres for admin governance",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "List of theatres" },
+          "403": { "description": "Platform admin role required" }
+        }
+      }
+    },
+    "/api/v1/admin/theatres/{id}/status": {
+      "patch": {
+        "tags": ["Platform Admin"],
+        "summary": "Approve, suspend, or set theatre status",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateTheatreStatusRequest" } } }
+        },
+        "responses": {
+          "200": { "description": "Theatre status updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Theatre" } } } },
+          "400": { "description": "Invalid status or theatre id" },
+          "403": { "description": "Platform admin role required" },
+          "404": { "description": "Theatre not found" }
         }
       }
     }
