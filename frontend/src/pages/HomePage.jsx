@@ -46,7 +46,7 @@ export default function HomePage() {
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-8">
       {/* Hero Banner */}
-      <section className="relative rounded-lg overflow-hidden border border-outline-variant bg-gradient-to-r from-surface-container-low via-surface-container to-primary-container/40 min-h-[280px] flex items-end">
+      <section className="relative rounded-lg overflow-hidden border border-outline-variant bg-gradient-to-r from-surface-container-low via-surface-container to-primary-container/40 min-h-[280px] flex items-end justify-between gap-6">
         <div className="relative z-10 p-6 sm:p-10 max-w-2xl flex flex-col gap-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-container text-on-primary-container border border-primary/40 px-3 py-1 font-label text-label-sm uppercase">
@@ -80,6 +80,12 @@ export default function HomePage() {
             </div>
           )}
         </div>
+
+        {featured?.poster_url && (
+          <div className="hidden md:block shrink-0 w-44 aspect-[2/3] m-6 rounded-md overflow-hidden border border-outline-variant shadow-lg">
+            <MoviePoster title={featured.title} language={featured.language} posterUrl={featured.poster_url} />
+          </div>
+        )}
       </section>
 
       {/* City Filter Bar + Language Pills + Search */}
@@ -167,7 +173,7 @@ export default function HomePage() {
               className="rounded-md bg-surface-container border border-outline-variant overflow-hidden flex flex-col hover:border-outline transition-colors duration-state-change"
             >
               <div className="aspect-[2/3] border-b border-outline-variant">
-                <MoviePoster title={movie.title} language={movie.language} />
+                <MoviePoster title={movie.title} language={movie.language} posterUrl={movie.poster_url} />
               </div>
 
               <div className="p-4 flex-1 flex flex-col justify-between gap-4">

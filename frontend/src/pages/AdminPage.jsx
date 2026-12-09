@@ -4,7 +4,9 @@ import {
   getAdminTheatres,
   getMovies,
   updateTheatreStatus,
+  uploadMoviePoster,
 } from '../api/client';
+import MoviePoster from '../components/MoviePoster';
 import StatusBadge from '../components/StatusBadge';
 
 export default function AdminPage() {
@@ -19,6 +21,10 @@ export default function AdminPage() {
   const [durationMinutes, setDurationMinutes] = useState('148');
   const [language, setLanguage] = useState('English');
   const [releaseDate, setReleaseDate] = useState('');
+  const [posterUrl, setPosterUrl] = useState('');
+  const [posterFile, setPosterFile] = useState(null);
+  const [posterInputKey, setPosterInputKey] = useState(0);
+  const [uploadingMovieId, setUploadingMovieId] = useState(null);
 
   async function loadAdminData() {
     try {
@@ -55,15 +61,43 @@ export default function AdminPage() {
         duration_minutes: Number(durationMinutes),
         language,
         ...(releaseDate ? { release_date: releaseDate } : {}),
+        ...(posterUrl.trim() ? { poster_url: posterUrl.trim() } : {}),
       };
-      const created = await createAdminMovie(payload);
+      let created = await createAdminMovie(payload);
+      if (posterFile) {
+        try {
+          created = await uploadMoviePoster(created.id, posterFile);
+        } catch (uploadErr) {
+          setMovies((prev) => [created, ...prev]);
+          setMessage({ type: 'error', text: `Movie "${created.title}" created, but poster upload failed: ${uploadErr.message}` });
+          return;
+        }
+      }
       setMovies((prev) => [created, ...prev]);
       setTitle('');
       setDescription('');
       setReleaseDate('');
+      setPosterUrl('');
+      setPosterFile(null);
+      setPosterInputKey((k) => k + 1);
       setMessage({ type: 'success', text: `Movie "${created.title}" added to catalog.` });
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
+    }
+  }
+
+  async function handlePosterUpload(movieId, file) {
+    if (!file) return;
+    setMessage({ type: '', text: '' });
+    setUploadingMovieId(movieId);
+    try {
+      const updated = await uploadMoviePoster(movieId, file);
+      setMovies((prev) => prev.map((m) => (m.id === movieId ? updated : m)));
+      setMessage({ type: 'success', text: `Poster updated for "${updated.title}".` });
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setUploadingMovieId(null);
     }
   }
 
@@ -233,13 +267,35 @@ export default function AdminPage() {
                   />
                 </label>
 
-                <label className="flex flex-col gap-1.5 sm:col-span-2">
+                <label className="flex flex-col gap-1.5">
                   <span className="font-label text-label-md text-on-surface">Release Date (YYYY-MM-DD)</span>
                   <input
                     type="date"
                     value={releaseDate}
                     onChange={(e) => setReleaseDate(e.target.value)}
                     className="w-full rounded bg-surface border border-outline-variant text-on-surface px-3.5 py-2.5 text-body-md font-mono focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-on-surface">Poster URL (optional)</span>
+                  <input
+                    type="text"
+                    value={posterUrl}
+                    onChange={(e) => setPosterUrl(e.target.value)}
+                    placeholder="https://... or /uploads/posters/..."
+                    className="w-full rounded bg-surface border border-outline-variant text-on-surface px-3.5 py-2.5 text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5 sm:col-span-2">
+                  <span className="font-label text-label-md text-on-surface">Or Upload Poster File (JPEG, PNG, WebP · max 10MB)</span>
+                  <input
+                    key={posterInputKey}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => setPosterFile(e.target.files?.[0] || null)}
+                    className="w-full rounded bg-surface border border-outline-variant text-on-surface-variant px-3.5 py-2 text-body-md file:mr-4 file:rounded file:border-0 file:bg-primary-container file:px-3 file:py-1.5 file:font-label file:text-label-sm file:text-on-primary-container hover:file:bg-primary/30"
                   />
                 </label>
               </div>
@@ -259,14 +315,35 @@ export default function AdminPage() {
                 <h3 className="font-headline text-title-md text-on-surface">Current Catalog ({movies.length})</h3>
                 <div className="divide-y divide-outline-variant">
                   {movies.map((m) => (
-                    <div key={m.id} className="py-3 flex items-center justify-between gap-4">
-                      <div>
-                        <p className="font-label text-label-lg text-on-surface">{m.title}</p>
-                        <p className="font-body text-body-sm text-on-surface-variant">
-                          {m.language} · {m.duration_minutes} min
-                        </p>
+                    <div key={m.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-10 shrink-0 aspect-[2/3] rounded overflow-hidden border border-outline-variant">
+                          <MoviePoster title={m.title} language={m.language} posterUrl={m.poster_url} compact />
+                        </div>
+                        <div>
+                          <p className="font-label text-label-lg text-on-surface">{m.title}</p>
+                          <p className="font-body text-body-sm text-on-surface-variant">
+                            {m.language} · {m.duration_minutes} min
+                          </p>
+                        </div>
                       </div>
-                      <span className="font-mono text-mono-sm text-on-surface-variant">{m.id.slice(0, 8)}…</span>
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono text-mono-sm text-on-surface-variant">{m.id.slice(0, 8)}…</span>
+                        <label className="cursor-pointer rounded bg-surface border border-outline-variant hover:border-primary text-on-surface px-3 py-1.5 font-label text-label-sm transition-colors duration-state-change">
+                          {uploadingMovieId === m.id ? 'Uploading...' : m.poster_url ? 'Change Poster' : 'Upload Poster'}
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            disabled={uploadingMovieId === m.id}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              handlePosterUpload(m.id, file);
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                      </div>
                     </div>
                   ))}
                 </div>

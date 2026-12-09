@@ -86,7 +86,7 @@ export default function ShowtimesPage() {
       {movie && (
         <section className="rounded-md bg-surface-container border border-outline-variant p-6 flex flex-col md:flex-row gap-6 items-start">
           <div className="w-32 sm:w-40 shrink-0 aspect-[2/3] rounded overflow-hidden border border-outline-variant">
-            <MoviePoster title={movie.title} language={movie.language} />
+            <MoviePoster title={movie.title} language={movie.language} posterUrl={movie.poster_url} />
           </div>
           <div className="flex-1 flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">

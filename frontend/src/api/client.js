@@ -1,9 +1,10 @@
 // Simple fetch helper that attaches the saved JWT token and parses JSON responses.
 async function request(path, options = {}) {
   const token = localStorage.getItem('cinebook_token');
+  const isFormData = options.body instanceof FormData;
 
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers || {}),
   };
   if (token) {
@@ -107,3 +108,12 @@ export const createAdminMovie = (payload) =>
     method: 'POST',
     body: JSON.stringify(payload),
   });
+
+export const uploadMoviePoster = (movieId, file) => {
+  const formData = new FormData();
+  formData.append('poster', file);
+  return request(`/api/v1/admin/movies/${movieId}/poster`, {
+    method: 'POST',
+    body: formData,
+  });
+};
