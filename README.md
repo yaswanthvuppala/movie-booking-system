@@ -104,14 +104,11 @@ Open **http://localhost:5173** in your browser.
 
 ---
 
-## Promoting Users to `PARTNER` or `PLATFORM_ADMIN`
+## Promoting Users to `PLATFORM_ADMIN`
 
-New registrations via `POST /api/v1/auth/register` default to `CUSTOMER`. To test Partner or Platform Admin flows, update a user's role in PostgreSQL and log in again:
+New registrations via `POST /api/v1/auth/register` support `CUSTOMER` (default) or `PARTNER`. To test Platform Admin flows, promote a user's role in PostgreSQL and log in again:
 
 ```powershell
-# Promote to PARTNER
-docker exec -it movie_postgres psql -U booking_user -d booking_db -c "UPDATE users SET role = 'PARTNER' WHERE email = 'partner@example.com';"
-
 # Promote to PLATFORM_ADMIN
 docker exec -it movie_postgres psql -U booking_user -d booking_db -c "UPDATE users SET role = 'PLATFORM_ADMIN' WHERE email = 'admin@example.com';"
 ```
@@ -124,7 +121,7 @@ docker exec -it movie_postgres psql -U booking_user -d booking_db -c "UPDATE use
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/health` | PostgreSQL connectivity check and Redis availability status |
-| `POST` | `/api/v1/auth/register` | Register a new `CUSTOMER` account |
+| `POST` | `/api/v1/auth/register` | Register a new `CUSTOMER` or `PARTNER` account |
 | `POST` | `/api/v1/auth/login` | Authenticate and receive JWT |
 | `GET` | `/api/v1/movies` | List movies (optional `?city=`) |
 | `GET` | `/api/v1/movies/{id}/shows` | List shows for a movie (optional `?city=`) |

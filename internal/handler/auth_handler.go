@@ -23,6 +23,7 @@ type registerRequest struct {
 	Name     string `json:"name"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
+	Role     string `json:"role,omitempty"`
 }
 
 type loginRequest struct {
@@ -55,8 +56,12 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, token, err := h.authService.Register(r.Context(), req.Name, req.Email, req.Password)
+	user, token, err := h.authService.Register(r.Context(), req.Name, req.Email, req.Password, domain.Role(req.Role))
 	if err != nil {
+		if errors.Is(err, service.ErrInvalidRegistrationRole) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if errors.Is(err, domain.ErrEmailAlreadyExists) {
 			writeError(w, http.StatusConflict, "email already registered")
 			return

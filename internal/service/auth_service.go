@@ -14,7 +14,10 @@ import (
 	"movie-booking-system/internal/domain"
 )
 
-var ErrInvalidToken = errors.New("invalid or expired token")
+var (
+	ErrInvalidToken            = errors.New("invalid or expired token")
+	ErrInvalidRegistrationRole = errors.New("role must be CUSTOMER or PARTNER")
+)
 
 type AuthClaims struct {
 	UserID uuid.UUID   `json:"user_id"`
@@ -36,9 +39,16 @@ func NewAuthService(repo domain.UserRepository, jwtSecret string) *AuthService {
 	}
 }
 
-func (s *AuthService) Register(ctx context.Context, name, email, password string) (*domain.User, string, error) {
+func (s *AuthService) Register(ctx context.Context, name, email, password string, role domain.Role) (*domain.User, string, error) {
 	normalizedEmail := strings.TrimSpace(strings.ToLower(email))
 	trimmedName := strings.TrimSpace(name)
+	normalizedRole := domain.Role(strings.TrimSpace(strings.ToUpper(string(role))))
+	if normalizedRole == "" {
+		normalizedRole = domain.RoleCustomer
+	}
+	if normalizedRole != domain.RoleCustomer && normalizedRole != domain.RolePartner {
+		return nil, "", ErrInvalidRegistrationRole
+	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -49,7 +59,7 @@ func (s *AuthService) Register(ctx context.Context, name, email, password string
 		Name:         trimmedName,
 		Email:        normalizedEmail,
 		PasswordHash: string(hash),
-		Role:         domain.RoleCustomer,
+		Role:         normalizedRole,
 	}
 
 	if err := s.repo.Create(ctx, user); err != nil {

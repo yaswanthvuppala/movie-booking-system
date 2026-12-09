@@ -33,10 +33,10 @@ export const loginUser = (email, password) =>
     body: JSON.stringify({ email, password }),
   });
 
-export const registerUser = (name, email, password) =>
+export const registerUser = (name, email, password, role = 'CUSTOMER') =>
   request('/api/v1/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ name, email, password }),
+    body: JSON.stringify({ name, email, password, role }),
   });
 
 // Public Browsing

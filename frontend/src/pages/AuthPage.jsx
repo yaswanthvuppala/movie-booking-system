@@ -8,6 +8,7 @@ export default function AuthPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState('CUSTOMER');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -29,7 +30,7 @@ export default function AuthPage() {
       const data =
         mode === 'login'
           ? await loginUser(email, password)
-          : await registerUser(name, email, password);
+          : await registerUser(name, email, password, role);
 
       saveAuth(data);
       redirectByRole(data.user.role);
@@ -87,17 +88,49 @@ export default function AuthPage() {
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5">
           {mode === 'register' && (
-            <label className="flex flex-col gap-1.5">
-              <span className="font-label text-label-md text-on-surface">Full Name</span>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Aarav Mehta"
-                className="w-full rounded bg-surface border border-outline-variant text-on-surface placeholder-on-surface-variant px-3.5 py-2.5 text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
-              />
-            </label>
+            <>
+              <div className="flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-on-surface">Account Type</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRole('CUSTOMER')}
+                    className={`rounded border px-3 py-2.5 text-left transition-colors duration-state-change ${
+                      role === 'CUSTOMER'
+                        ? 'bg-primary-container border-primary text-on-primary-container'
+                        : 'bg-surface border-outline-variant text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <span className="block font-label text-label-md">Customer</span>
+                    <span className="block font-body text-body-sm opacity-80">Book movie tickets</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRole('PARTNER')}
+                    className={`rounded border px-3 py-2.5 text-left transition-colors duration-state-change ${
+                      role === 'PARTNER'
+                        ? 'bg-primary-container border-primary text-on-primary-container'
+                        : 'bg-surface border-outline-variant text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <span className="block font-label text-label-md">Partner</span>
+                    <span className="block font-body text-body-sm opacity-80">Manage theatres & shows</span>
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-on-surface">Full Name</span>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Aarav Mehta"
+                  className="w-full rounded bg-surface border border-outline-variant text-on-surface placeholder-on-surface-variant px-3.5 py-2.5 text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                />
+              </label>
+            </>
           )}
 
           <label className="flex flex-col gap-1.5">
@@ -144,6 +177,8 @@ export default function AuthPage() {
               ? 'Please wait...'
               : mode === 'login'
               ? 'Sign In to CineBook'
+              : role === 'PARTNER'
+              ? 'Create Partner Account'
               : 'Create Customer Account'}
           </button>
         </form>
