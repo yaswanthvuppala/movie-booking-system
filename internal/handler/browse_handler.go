@@ -7,17 +7,18 @@ import (
 	"github.com/google/uuid"
 
 	"movie-booking-system/internal/domain"
+	"movie-booking-system/internal/service"
 )
 
 type BrowseHandler struct {
-	movieRepo domain.MovieRepository
-	showRepo  domain.ShowRepository
+	movieRepo   domain.MovieRepository
+	showService *service.ShowService
 }
 
-func NewBrowseHandler(movieRepo domain.MovieRepository, showRepo domain.ShowRepository) *BrowseHandler {
+func NewBrowseHandler(movieRepo domain.MovieRepository, showService *service.ShowService) *BrowseHandler {
 	return &BrowseHandler{
-		movieRepo: movieRepo,
-		showRepo:  showRepo,
+		movieRepo:   movieRepo,
+		showService: showService,
 	}
 }
 
@@ -41,7 +42,7 @@ func (h *BrowseHandler) ListMovieShows(w http.ResponseWriter, r *http.Request) {
 	}
 
 	city := r.URL.Query().Get("city")
-	shows, err := h.showRepo.ListShowsByMovie(r.Context(), movieID, city)
+	shows, err := h.showService.ListShowsByMovie(r.Context(), movieID, city)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "movie not found")
@@ -61,7 +62,7 @@ func (h *BrowseHandler) ListShowSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seats, err := h.showRepo.ListSeatsByShow(r.Context(), showID)
+	seats, err := h.showService.GetSeatMap(r.Context(), showID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "show not found")

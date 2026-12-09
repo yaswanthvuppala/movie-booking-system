@@ -31,6 +31,13 @@ func main() {
 	}
 	defer pool.Close()
 
+	rdb, err := database.ConnectRedis(cfg)
+	if err != nil {
+		log.Printf("warning: failed to connect to redis (%v); continuing without seatmap cache", err)
+	} else {
+		defer rdb.Close()
+	}
+
 	userRepo := repository.NewUserRepo(pool)
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret)
 	authHandler := handler.NewAuthHandler(authService)
@@ -43,10 +50,11 @@ func main() {
 
 	partnerService := service.NewPartnerService(theatreRepo, screenRepo, showRepo)
 	bookingService := service.NewBookingService(bookingRepo)
+	showService := service.NewShowService(showRepo, rdb)
 
 	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo)
 	partnerHandler := handler.NewPartnerHandler(partnerService)
-	browseHandler := handler.NewBrowseHandler(movieRepo, showRepo)
+	browseHandler := handler.NewBrowseHandler(movieRepo, showService)
 	bookingHandler := handler.NewBookingHandler(bookingService)
 
 	requireAuth := middleware.RequireAuth(authService)
@@ -72,9 +80,17 @@ func main() {
 			return
 		}
 
+		redisStatus := "unavailable"
+		if rdb != nil {
+			if err := rdb.Ping(ctx).Err(); err == nil {
+				redisStatus = "ok"
+			}
+		}
+
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"status": "ok",
+			"redis":  redisStatus,
 		})
 	})
 

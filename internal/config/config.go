@@ -17,6 +17,7 @@ type Config struct {
     DBPassword string
     DBName     string
     DBSSLMode  string
+    RedisAddr  string
     JWTSecret  string
 }
 
@@ -35,6 +36,7 @@ func LoadConfig() (*Config, error) {
         DBPassword: os.Getenv("DB_PASSWORD"),
         DBName:     os.Getenv("DB_NAME"),
         DBSSLMode:  os.Getenv("DB_SSLMODE"),
+        RedisAddr:  os.Getenv("REDIS_ADDR"),
         JWTSecret:  os.Getenv("JWT_SECRET"),
     }
 
@@ -45,6 +47,7 @@ func LoadConfig() (*Config, error) {
         cfg.DBPassword == "" ||
         cfg.DBName == "" ||
         cfg.DBSSLMode == "" ||
+        cfg.RedisAddr == "" ||
         cfg.JWTSecret == "" {
         return nil, fmt.Errorf("missing required environment configuration")
     }
