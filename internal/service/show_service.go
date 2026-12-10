@@ -49,11 +49,14 @@ func (s *ShowService) GetSeatMap(ctx context.Context, showID uuid.UUID) ([]domai
 		if err == nil {
 			var seats []domain.ShowSeat
 			if unmarshalErr := json.Unmarshal(cached, &seats); unmarshalErr == nil {
+				log.Printf("cache HIT %s (%d seats)", cacheKey, len(seats))
 				return seats, nil
 			} else {
 				log.Printf("warning: failed to unmarshal cached seatmap for key %s: %v; falling back to PostgreSQL", cacheKey, unmarshalErr)
 			}
-		} else if !errors.Is(err, redis.Nil) {
+		} else if errors.Is(err, redis.Nil) {
+			log.Printf("cache MISS %s; querying PostgreSQL", cacheKey)
+		} else {
 			log.Printf("warning: redis GET failed for key %s: %v; falling back to PostgreSQL", cacheKey, err)
 		}
 	}
@@ -69,6 +72,8 @@ func (s *ShowService) GetSeatMap(ctx context.Context, showID uuid.UUID) ([]domai
 			log.Printf("warning: failed to marshal seatmap for key %s: %v", cacheKey, err)
 		} else if err := s.rdb.Set(ctx, cacheKey, payload, seatMapCacheTTL).Err(); err != nil {
 			log.Printf("warning: redis SET failed for key %s: %v", cacheKey, err)
+		} else {
+			log.Printf("cache SET %s (ttl=%s, %d seats)", cacheKey, seatMapCacheTTL, len(seats))
 		}
 	}
 

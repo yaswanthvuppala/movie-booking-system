@@ -31,12 +31,14 @@ func main() {
 		log.Fatalf("failed to connect to database: %v", err)
 	}
 	defer pool.Close()
+	log.Printf("connected to PostgreSQL (%s:%s/%s)", cfg.DBHost, cfg.DBPort, cfg.DBName)
 
 	rdb, err := database.ConnectRedis(cfg)
 	if err != nil {
 		log.Printf("warning: failed to connect to redis (%v); continuing without seatmap cache", err)
 	} else {
 		defer rdb.Close()
+		log.Printf("connected to Redis (%s)", cfg.RedisAddr)
 	}
 
 	userRepo := repository.NewUserRepo(pool)
@@ -131,7 +133,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.AppPort,
-		Handler:           mux,
+		Handler:           middleware.RequestLogger(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
