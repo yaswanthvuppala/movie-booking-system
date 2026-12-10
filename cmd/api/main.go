@@ -14,6 +14,7 @@ import (
 	"movie-booking-system/internal/database"
 	"movie-booking-system/internal/domain"
 	"movie-booking-system/internal/handler"
+	"movie-booking-system/internal/lock"
 	"movie-booking-system/internal/middleware"
 	"movie-booking-system/internal/repository"
 	"movie-booking-system/internal/service"
@@ -48,8 +49,13 @@ func main() {
 	showRepo := repository.NewShowRepo(pool)
 	bookingRepo := repository.NewBookingRepo(pool)
 
+	var seatLockProvider domain.SeatLockProvider
+	if rdb != nil {
+		seatLockProvider = lock.NewRedisSeatLockProvider(rdb)
+	}
+
 	partnerService := service.NewPartnerService(theatreRepo, screenRepo, showRepo)
-	bookingService := service.NewBookingService(bookingRepo)
+	bookingService := service.NewBookingService(bookingRepo, seatLockProvider, rdb)
 	showService := service.NewShowService(showRepo, rdb)
 
 	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo)

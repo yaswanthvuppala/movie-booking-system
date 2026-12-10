@@ -16,6 +16,10 @@ import (
 
 const seatMapCacheTTL = 2 * time.Second
 
+func seatMapCacheKey(showID uuid.UUID) string {
+	return fmt.Sprintf("seatmap:%s", showID.String())
+}
+
 // ShowService coordinates show browsing operations and caches seat maps in Redis.
 type ShowService struct {
 	showRepo domain.ShowRepository
@@ -36,7 +40,7 @@ func (s *ShowService) ListShowsByMovie(ctx context.Context, movieID uuid.UUID, c
 // GetSeatMap returns the seat map for a show using a Cache-Aside pattern (key: seatmap:<showID>, TTL: 2s).
 // If Redis is unavailable or returns an error on Get/Set, it logs a warning and falls back to PostgreSQL.
 func (s *ShowService) GetSeatMap(ctx context.Context, showID uuid.UUID) ([]domain.ShowSeat, error) {
-	cacheKey := fmt.Sprintf("seatmap:%s", showID.String())
+	cacheKey := seatMapCacheKey(showID)
 
 	if s.rdb == nil {
 		log.Printf("warning: redis client is unavailable for key %s; falling back to PostgreSQL", cacheKey)

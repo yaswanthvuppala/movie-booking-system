@@ -16,14 +16,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
+	"github.com/redis/go-redis/v9"
 
 	"movie-booking-system/internal/domain"
+	"movie-booking-system/internal/lock"
 	"movie-booking-system/internal/repository"
 )
 
 func TestBookingConcurrency(t *testing.T) {
 	if testing.Short() {
-		t.Skip("skipping PostgreSQL integration test in short mode")
+		t.Skip("skipping PostgreSQL and Redis integration test in short mode")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -32,13 +34,22 @@ func TestBookingConcurrency(t *testing.T) {
 	pool := openTestPool(t, ctx)
 	defer pool.Close()
 
+	rdb := openTestRedis(t, ctx)
+	defer rdb.Close()
+
 	bookingRepo := repository.NewBookingRepo(pool)
-	bookingService := NewBookingService(bookingRepo)
+	lockProvider := lock.NewRedisSeatLockProvider(rdb)
+	bookingService := NewBookingService(bookingRepo, lockProvider, rdb)
 
 	env := seedConcurrencyTestData(t, ctx, pool)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		clearShowRedisKeys(cleanupCtx, rdb, env.showID, env.seatF6, env.seatF7)
+	})
 
 	t.Run("TestConcurrentSingleSeatStampede", func(t *testing.T) {
-		resetShowSeats(t, ctx, pool, env.showID)
+		resetShowState(t, ctx, pool, rdb, env.showID, env.seatF6, env.seatF7)
 
 		var wins int32
 		var conflicts int32
@@ -54,7 +65,7 @@ func TestBookingConcurrency(t *testing.T) {
 				defer wg.Done()
 				<-startCh
 
-				_, err := bookingRepo.HoldSeats(ctx, userID, env.showID, []uuid.UUID{env.seatF7})
+				_, err := bookingService.HoldSeats(ctx, userID, env.showID, []uuid.UUID{env.seatF7})
 				switch {
 				case err == nil:
 					atomic.AddInt32(&wins, 1)
@@ -83,12 +94,12 @@ func TestBookingConcurrency(t *testing.T) {
 	})
 
 	t.Run("TestAllOrNothingGroupHold", func(t *testing.T) {
-		resetShowSeats(t, ctx, pool, env.showID)
+		resetShowState(t, ctx, pool, rdb, env.showID, env.seatF6, env.seatF7)
 
 		user1 := env.userIDs[0]
 		user2 := env.userIDs[1]
 
-		booking1, err := bookingRepo.HoldSeats(ctx, user1, env.showID, []uuid.UUID{env.seatF7})
+		booking1, err := bookingService.HoldSeats(ctx, user1, env.showID, []uuid.UUID{env.seatF7})
 		if err != nil {
 			t.Fatalf("user 1 failed to hold F7: %v", err)
 		}
@@ -96,7 +107,7 @@ func TestBookingConcurrency(t *testing.T) {
 			t.Fatalf("expected user 1 booking status PENDING, got %s", booking1.Status)
 		}
 
-		_, err = bookingRepo.HoldSeats(ctx, user2, env.showID, []uuid.UUID{env.seatF6, env.seatF7})
+		_, err = bookingService.HoldSeats(ctx, user2, env.showID, []uuid.UUID{env.seatF6, env.seatF7})
 		if !errors.Is(err, domain.ErrSeatsUnavailable) {
 			t.Fatalf("expected ErrSeatsUnavailable for user 2, got %v", err)
 		}
@@ -119,17 +130,17 @@ func TestBookingConcurrency(t *testing.T) {
 	})
 
 	t.Run("TestExpiredHoldMidPayment", func(t *testing.T) {
-		resetShowSeats(t, ctx, pool, env.showID)
+		resetShowState(t, ctx, pool, rdb, env.showID, env.seatF6, env.seatF7)
 
 		user1 := env.userIDs[0]
 		user2 := env.userIDs[1]
 
-		booking1, err := bookingRepo.HoldSeats(ctx, user1, env.showID, []uuid.UUID{env.seatF7})
+		booking1, err := bookingService.HoldSeats(ctx, user1, env.showID, []uuid.UUID{env.seatF7})
 		if err != nil {
 			t.Fatalf("user 1 failed to hold F7: %v", err)
 		}
 
-		// Force User 1's hold to expire in PostgreSQL.
+		// Force User 1's hold to expire in both PostgreSQL and Redis.
 		if _, err := pool.Exec(
 			ctx,
 			`UPDATE show_seats SET held_until = now() - interval '1 minute' WHERE show_id = $1 AND seat_id = $2`,
@@ -138,8 +149,11 @@ func TestBookingConcurrency(t *testing.T) {
 		); err != nil {
 			t.Fatalf("failed to expire hold in DB: %v", err)
 		}
+		if err := rdb.Del(ctx, fmt.Sprintf("seat:%s:%s", env.showID, env.seatF7)).Err(); err != nil {
+			t.Fatalf("failed to expire hold in Redis: %v", err)
+		}
 
-		booking2, err := bookingRepo.HoldSeats(ctx, user2, env.showID, []uuid.UUID{env.seatF7})
+		booking2, err := bookingService.HoldSeats(ctx, user2, env.showID, []uuid.UUID{env.seatF7})
 		if err != nil {
 			t.Fatalf("user 2 failed to claim expired F7: %v", err)
 		}
@@ -178,6 +192,71 @@ func TestBookingConcurrency(t *testing.T) {
 		}
 		if seatStatus != "booked" {
 			t.Fatalf("expected F7 status booked, got %s", seatStatus)
+		}
+	})
+
+	t.Run("TestRedisFlushMidHoldPostgresGuard", func(t *testing.T) {
+		resetShowState(t, ctx, pool, rdb, env.showID, env.seatF6, env.seatF7)
+
+		user1 := env.userIDs[0]
+		user2 := env.userIDs[1]
+		seatLockKey := fmt.Sprintf("seat:%s:%s", env.showID, env.seatF7)
+		seatMapKey := seatMapCacheKey(env.showID)
+
+		// Pre-populate cached seat map to verify HoldSeats invalidates it.
+		if err := rdb.Set(ctx, seatMapKey, "[]", 10*time.Second).Err(); err != nil {
+			t.Fatalf("failed to seed seatmap cache: %v", err)
+		}
+
+		booking1, err := bookingService.HoldSeats(ctx, user1, env.showID, []uuid.UUID{env.seatF7})
+		if err != nil {
+			t.Fatalf("user 1 failed to hold F7: %v", err)
+		}
+
+		if exists, err := rdb.Exists(ctx, seatMapKey).Result(); err != nil || exists != 0 {
+			t.Fatalf("expected seatmap cache key to be deleted after HoldSeats, exists=%d err=%v", exists, err)
+		}
+		if exists, err := rdb.Exists(ctx, seatLockKey).Result(); err != nil || exists != 1 {
+			t.Fatalf("expected Redis lock key to exist after HoldSeats, exists=%d err=%v", exists, err)
+		}
+
+		// Simulate total Redis state loss mid-hold.
+		if err := rdb.FlushDB(ctx).Err(); err != nil {
+			t.Fatalf("failed to FLUSHDB Redis: %v", err)
+		}
+
+		// User 2 acquires the Redis lock (since Redis was flushed) but MUST be blocked by PostgreSQL.
+		_, err = bookingService.HoldSeats(ctx, user2, env.showID, []uuid.UUID{env.seatF7})
+		if !errors.Is(err, domain.ErrSeatsUnavailable) {
+			t.Fatalf("expected ErrSeatsUnavailable from PostgreSQL guard after FLUSHDB, got %v", err)
+		}
+
+		// Compensation UnlockAll must have cleaned up User 2's temporary Redis lock.
+		if exists, err := rdb.Exists(ctx, seatLockKey).Result(); err != nil || exists != 0 {
+			t.Fatalf("expected compensating UnlockAll to remove Redis lock key, exists=%d err=%v", exists, err)
+		}
+
+		// Verify User 1 still owns the hold in PostgreSQL and can confirm it.
+		var heldBy uuid.UUID
+		var seatStatus string
+		if err := pool.QueryRow(
+			ctx,
+			`SELECT status, held_by FROM show_seats WHERE show_id = $1 AND seat_id = $2`,
+			env.showID,
+			env.seatF7,
+		).Scan(&seatStatus, &heldBy); err != nil {
+			t.Fatalf("failed to query F7 state: %v", err)
+		}
+		if seatStatus != "held" || heldBy != user1 {
+			t.Fatalf("expected F7 to remain held by user1 (%s), got status=%s held_by=%s", user1, seatStatus, heldBy)
+		}
+
+		confirmed, err := bookingService.ConfirmBooking(ctx, user1, booking1.ID)
+		if err != nil {
+			t.Fatalf("user 1 ConfirmBooking failed after FLUSHDB: %v", err)
+		}
+		if confirmed.Status != domain.BookingStatusConfirmed {
+			t.Fatalf("expected booking1 status CONFIRMED, got %s", confirmed.Status)
 		}
 	})
 }
@@ -389,7 +468,33 @@ func seedConcurrencyTestData(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	return seed
 }
 
-func resetShowSeats(t *testing.T, ctx context.Context, pool *pgxpool.Pool, showID uuid.UUID) {
+func openTestRedis(t *testing.T, ctx context.Context) *redis.Client {
+	t.Helper()
+
+	_ = godotenv.Load("../../.env")
+	addr := os.Getenv("REDIS_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:6380"
+	}
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr:         addr,
+		PoolSize:     64,
+		PoolTimeout:  10 * time.Second,
+		DialTimeout:  2 * time.Second,
+		ReadTimeout:  2 * time.Second,
+		WriteTimeout: 2 * time.Second,
+	})
+
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		_ = rdb.Close()
+		t.Skipf("skipping Redis-backed concurrency test; Redis unavailable at %s: %v", addr, err)
+	}
+
+	return rdb
+}
+
+func resetShowState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, rdb *redis.Client, showID uuid.UUID, seatIDs ...uuid.UUID) {
 	t.Helper()
 
 	if _, err := pool.Exec(ctx, `DELETE FROM bookings WHERE show_id = $1`, showID); err != nil {
@@ -402,4 +507,15 @@ func resetShowSeats(t *testing.T, ctx context.Context, pool *pgxpool.Pool, showI
 	); err != nil {
 		t.Fatalf("reset show_seats: %v", err)
 	}
+
+	clearShowRedisKeys(ctx, rdb, showID, seatIDs...)
+}
+
+func clearShowRedisKeys(ctx context.Context, rdb *redis.Client, showID uuid.UUID, seatIDs ...uuid.UUID) {
+	keys := make([]string, 0, len(seatIDs)+1)
+	keys = append(keys, seatMapCacheKey(showID))
+	for _, seatID := range seatIDs {
+		keys = append(keys, fmt.Sprintf("seat:%s:%s", showID, seatID))
+	}
+	_ = rdb.Del(ctx, keys...).Err()
 }
