@@ -4,6 +4,20 @@ import { getMovies, getMovieShows } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import MoviePoster from '../components/MoviePoster';
 
+function toLocalDateKey(input) {
+  const d = input instanceof Date ? input : new Date(input);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function addDays(date, days) {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
 export default function ShowtimesPage() {
   const { id: movieId } = useParams();
   const { city, cities, setCity } = useAuth();
@@ -11,6 +25,8 @@ export default function ShowtimesPage() {
 
   const [movie, setMovie] = useState(null);
   const [shows, setShows] = useState([]);
+  const [dateFilter, setDateFilter] = useState('4days');
+  const [customDate, setCustomDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -36,9 +52,52 @@ export default function ShowtimesPage() {
     return () => { active = false; };
   }, [movieId, city]);
 
-  // Group shows by theatre_id, then by screen_id
+  // Build 4-day default window from starting date (today, or earliest upcoming show if none in next 4 days)
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayKey = toLocalDateKey(todayStart);
+  const tomorrowKey = toLocalDateKey(addDays(todayStart, 1));
+
+  const upcomingShows = shows.filter((s) => new Date(s.start_time) >= todayStart);
+  const effectiveShows = upcomingShows.length > 0 ? upcomingShows : shows;
+
+  const defaultWindowEnd = addDays(todayStart, 4);
+  const hasShowInTodayWindow = effectiveShows.some((s) => {
+    const d = new Date(s.start_time);
+    return d >= todayStart && d < defaultWindowEnd;
+  });
+
+  let startDate = todayStart;
+  if (!hasShowInTodayWindow && effectiveShows.length > 0) {
+    startDate = new Date(effectiveShows[0].start_time);
+    startDate.setHours(0, 0, 0, 0);
+  }
+
+  const defaultDays = Array.from({ length: 4 }, (_, idx) => addDays(startDate, idx));
+  const defaultDayKeys = defaultDays.map((d) => toLocalDateKey(d));
+  const defaultDaySet = new Set(defaultDayKeys);
+
+  const showCountByDate = new Map();
+  effectiveShows.forEach((s) => {
+    const k = toLocalDateKey(s.start_time);
+    showCountByDate.set(k, (showCountByDate.get(k) || 0) + 1);
+  });
+
+  const extraDateKeys = Array.from(showCountByDate.keys())
+    .filter((k) => !defaultDaySet.has(k))
+    .sort();
+  const hasMoreDates = extraDateKeys.length > 0;
+
+  const filteredShows = effectiveShows.filter((s) => {
+    const key = toLocalDateKey(s.start_time);
+    if (dateFilter === '4days') return defaultDaySet.has(key);
+    if (dateFilter === 'all') return true;
+    return key === dateFilter;
+  });
+
+  // Group filtered shows by theatre_id, then by screen_id
   const theatresMap = new Map();
-  shows.forEach((show) => {
+  filteredShows.forEach((show) => {
     if (!theatresMap.has(show.theatre_id)) {
       theatresMap.set(show.theatre_id, {
         theatre_id: show.theatre_id,
@@ -71,6 +130,13 @@ export default function ShowtimesPage() {
     return new Date(iso).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   }
 
+  function formatDayPillLabel(d) {
+    const key = toLocalDateKey(d);
+    if (key === todayKey) return 'Today';
+    if (key === tomorrowKey) return 'Tomorrow';
+    return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-8">
       <div className="flex items-center gap-2 text-on-surface-variant">
@@ -83,7 +149,7 @@ export default function ShowtimesPage() {
       </div>
 
       {movie && (
-        <section className="rounded-md bg-surface-container border border-outline-variant p-6 flex flex-col md:flex-row gap-6 items-start">
+        <section className="cb-card p-6 flex flex-col md:flex-row gap-6 items-start">
           <div className="w-32 sm:w-40 shrink-0 aspect-[2/3] rounded overflow-hidden border border-outline-variant">
             <MoviePoster title={movie.title} language={movie.language} posterUrl={movie.poster_url} />
           </div>
@@ -109,10 +175,10 @@ export default function ShowtimesPage() {
         </section>
       )}
 
-      {/* City Filter */}
-      <section className="flex flex-wrap items-center justify-between gap-4 bg-surface-container border border-outline-variant rounded-md p-4">
+      {/* City & Date Filters */}
+      <section className="cb-card p-4 flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-label text-label-md text-on-surface-variant mr-1">Filter by City:</span>
+          <span className="font-label text-label-md text-on-surface-variant mr-1">City:</span>
           {cityOptions.map((c) => (
             <button
               key={c}
@@ -128,6 +194,82 @@ export default function ShowtimesPage() {
             </button>
           ))}
         </div>
+
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-outline-variant">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-label text-label-md text-on-surface-variant mr-1">Date:</span>
+
+            <button
+              type="button"
+              onClick={() => { setDateFilter('4days'); setCustomDate(''); }}
+              className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-colors duration-state-change ${
+                dateFilter === '4days'
+                  ? 'bg-primary text-on-primary'
+                  : 'bg-surface border border-outline-variant text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Next 4 Days
+            </button>
+
+            {defaultDays.map((d) => {
+              const key = toLocalDateKey(d);
+              const count = showCountByDate.get(key) || 0;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => { setDateFilter(key); setCustomDate(''); }}
+                  className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-colors duration-state-change inline-flex items-center gap-1.5 ${
+                    dateFilter === key
+                      ? 'bg-primary text-on-primary'
+                      : count > 0
+                      ? 'bg-surface border border-outline-variant text-on-surface hover:border-primary/60'
+                      : 'bg-surface/60 border border-outline-variant/60 text-on-surface-variant opacity-60 hover:opacity-100'
+                  }`}
+                >
+                  <span>{formatDayPillLabel(d)}</span>
+                  <span className="font-mono text-label-sm opacity-80">({count})</span>
+                </button>
+              );
+            })}
+
+            {hasMoreDates && (
+              <button
+                type="button"
+                onClick={() => { setDateFilter('all'); setCustomDate(''); }}
+                className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-colors duration-state-change ${
+                  dateFilter === 'all'
+                    ? 'bg-primary text-on-primary'
+                    : 'bg-surface border border-outline-variant text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                All Upcoming ({effectiveShows.length})
+              </button>
+            )}
+          </div>
+
+          {hasMoreDates && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="rounded-full bg-primary-container/70 border border-primary/40 text-on-primary-container px-2.5 py-1 font-label text-label-sm">
+                +{extraDateKeys.length} more {extraDateKeys.length === 1 ? 'date' : 'dates'}
+              </span>
+              <label className="flex items-center gap-2">
+                <span className="font-label text-label-sm text-on-surface-variant">Select Date:</span>
+                <input
+                  type="date"
+                  min={toLocalDateKey(startDate)}
+                  value={customDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomDate(val);
+                    setDateFilter(val || '4days');
+                  }}
+                  className="rounded bg-surface border border-outline-variant text-on-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                />
+              </label>
+            </div>
+          )}
+        </div>
       </section>
 
       {error && (
@@ -139,24 +281,31 @@ export default function ShowtimesPage() {
       {loading ? (
         <div className="flex flex-col gap-4">
           {[1, 2].map((n) => (
-            <div key={n} className="h-40 rounded-md bg-surface-container border border-outline-variant animate-pulse" />
+            <div key={n} className="h-40 cb-card animate-pulse" />
           ))}
         </div>
       ) : theatres.length === 0 ? (
-        <div className="rounded-md bg-surface-container border border-outline-variant p-10 text-center flex flex-col items-center gap-2">
+        <div className="cb-card p-10 text-center flex flex-col items-center gap-2">
           <span className="material-symbols-outlined text-headline-lg text-on-surface-variant">schedule</span>
           <p className="font-headline text-title-lg text-on-surface">No showtimes scheduled</p>
           <p className="font-body text-body-md text-on-surface-variant">
-            No shows found for this movie{city !== 'All' ? ` in ${city}` : ''}.
+            No shows found for this movie{city !== 'All' ? ` in ${city}` : ''}
+            {dateFilter !== '4days' && dateFilter !== 'all' ? ` on ${dateFilter}` : ' in the selected 4-day window'}.
           </p>
+          {hasMoreDates && dateFilter === '4days' && (
+            <button
+              type="button"
+              onClick={() => setDateFilter('all')}
+              className="mt-2 cb-btn-secondary"
+            >
+              Show All Upcoming Dates
+            </button>
+          )}
         </div>
       ) : (
         <section className="flex flex-col gap-5">
           {theatres.map((theatre) => (
-            <article
-              key={theatre.theatre_id}
-              className="rounded-md bg-surface-container border border-outline-variant p-6 flex flex-col gap-5"
-            >
+            <article key={theatre.theatre_id} className="cb-card p-6 flex flex-col gap-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-outline-variant">
                 <div>
                   <h2 className="font-headline text-title-lg text-on-surface">{theatre.theatre_name}</h2>

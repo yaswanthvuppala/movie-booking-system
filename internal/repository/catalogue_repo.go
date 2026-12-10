@@ -430,6 +430,31 @@ func (r *ShowRepo) CreateShow(ctx context.Context, req domain.CreateShowRequest)
 	}
 	defer tx.Rollback(ctx)
 
+	// Serialize concurrent show scheduling on the same screen and verify screen exists.
+	var lockedScreenID uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM screens WHERE id = $1 FOR UPDATE`, req.ScreenID).Scan(&lockedScreenID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrReferenceNotFound
+		}
+		return nil, fmt.Errorf("lock screen for show scheduling: %w", err)
+	}
+
+	var hasOverlap bool
+	const overlapQuery = `
+		SELECT EXISTS (
+			SELECT 1
+			FROM shows
+			WHERE screen_id = $1
+			  AND start_time < $3
+			  AND end_time > $2
+		)`
+	if err := tx.QueryRow(ctx, overlapQuery, req.ScreenID, req.StartTime, req.EndTime).Scan(&hasOverlap); err != nil {
+		return nil, fmt.Errorf("check show time overlap: %w", err)
+	}
+	if hasOverlap {
+		return nil, domain.ErrShowTimeOverlap
+	}
+
 	const insertShowQuery = `
 		INSERT INTO shows (movie_id, screen_id, start_time, end_time)
 		VALUES ($1, $2, $3, $4)

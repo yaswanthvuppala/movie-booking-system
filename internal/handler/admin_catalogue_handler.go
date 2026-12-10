@@ -214,6 +214,8 @@ func handleRepoError(w http.ResponseWriter, err error, fallbackMsg string) {
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrTheatreNotActive):
 		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, domain.ErrShowTimeOverlap):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrConflict):
 		writeError(w, http.StatusConflict, "resource already exists")
 	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrReferenceNotFound):

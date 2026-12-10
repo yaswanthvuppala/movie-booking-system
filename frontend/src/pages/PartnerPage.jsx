@@ -171,6 +171,24 @@ export default function PartnerPage() {
     .flatMap((t) => (t.screens || []).map((sc) => ({ ...sc, theatreName: t.name })));
 
   const selectedScheduleScreen = activeScreenOptions.find((sc) => sc.id === showScreenId);
+  const selectedMovie = movies.find((m) => m.id === showMovieId);
+
+  function toDateTimeLocalValue(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function handleStartTimeChange(nextStart) {
+    setStartTime(nextStart);
+    if (!nextStart || !selectedMovie?.duration_minutes) return;
+    const parsed = new Date(nextStart);
+    if (Number.isNaN(parsed.getTime())) return;
+    const suggestedEnd = new Date(parsed.getTime() + selectedMovie.duration_minutes * 60 * 1000);
+    setEndTime(toDateTimeLocalValue(suggestedEnd));
+  }
+
+  const totalPreviewSeats = seatRows.reduce((acc, r) => acc + Number(r.count || 0), 0);
+  const sortedPreviewRows = [...seatRows].sort((a, b) => a.row_label.localeCompare(b.row_label));
 
   const sidebarBtn = (id, icon, label) => (
     <button
@@ -440,6 +458,78 @@ export default function PartnerPage() {
                 </div>
               </div>
 
+              {/* Live Visual Seat Layout Preview (mirrors Customer SeatSelectionPage) */}
+              <div className="rounded bg-surface border border-outline-variant p-5 flex flex-col items-center gap-5 overflow-x-auto">
+                <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-label text-label-md text-on-surface">
+                    Live Seat Layout Preview ({totalPreviewSeats} seats)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-label-sm font-label">
+                    <span className="inline-flex items-center gap-1.5 text-on-surface-variant">
+                      <span className="w-3.5 h-3.5 rounded-sm border-2 border-success bg-surface inline-block" />
+                      Regular
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-on-warning-container">
+                      <span className="w-3.5 h-3.5 rounded-sm border-2 border-warning bg-warning-container/40 inline-block" />
+                      Premium
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-on-primary-container">
+                      <span className="w-3.5 h-3.5 rounded-sm border-2 border-primary bg-primary-container/50 inline-block" />
+                      Recliner
+                    </span>
+                  </div>
+                </div>
+
+                <div className="w-full max-w-md flex flex-col items-center gap-1.5">
+                  <svg viewBox="0 0 400 28" className="w-full h-6 overflow-visible" aria-hidden="true">
+                    <path d="M 16 24 Q 200 2 384 24" fill="none" stroke="#E11D48" strokeWidth="3.5" strokeLinecap="round" />
+                  </svg>
+                  <span className="font-label text-label-sm tracking-widest text-on-surface-variant uppercase">
+                    SCREEN THIS WAY
+                  </span>
+                </div>
+
+                {sortedPreviewRows.length === 0 ? (
+                  <p className="font-body text-body-sm text-on-surface-variant">Add rows above to preview the screen layout.</p>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {sortedPreviewRows.map((row) => {
+                      const count = Number(row.count || 0);
+                      const midpoint = Math.floor(count / 2);
+                      const seatStyle =
+                        row.seat_type === 'recliner'
+                          ? 'border-2 border-primary bg-primary-container/50 text-on-primary-container'
+                          : row.seat_type === 'premium'
+                          ? 'border-2 border-warning bg-warning-container/40 text-on-warning-container'
+                          : 'border-2 border-success bg-surface text-on-surface';
+
+                      return (
+                        <div key={row.row_label} className="flex items-center gap-2.5">
+                          <span className="w-6 font-mono text-mono-sm text-on-surface-variant text-center shrink-0">
+                            {row.row_label}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {Array.from({ length: count }, (_, idx) => (
+                              <div key={idx} className="flex items-center gap-1.5">
+                                {count >= 6 && idx === midpoint && <span className="w-4 shrink-0" />}
+                                <span
+                                  className={`w-7 h-7 rounded-sm font-mono text-label-sm flex items-center justify-center ${seatStyle}`}
+                                >
+                                  {idx + 1}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                          <span className="ml-2 font-label text-label-sm text-on-surface-variant capitalize">
+                            {row.seat_type}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end">
                 <button
                   type="submit"
@@ -503,13 +593,15 @@ export default function PartnerPage() {
                     type="datetime-local"
                     required
                     value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
+                    onChange={(e) => handleStartTimeChange(e.target.value)}
                     className="cb-input font-mono"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1.5">
-                  <span className="font-label text-label-md text-on-surface">End Time</span>
+                  <span className="font-label text-label-md text-on-surface">
+                    End Time {selectedMovie?.duration_minutes ? `(auto +${selectedMovie.duration_minutes}m)` : ''}
+                  </span>
                   <input
                     type="datetime-local"
                     required

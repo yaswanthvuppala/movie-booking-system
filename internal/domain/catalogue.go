@@ -23,6 +23,7 @@ var (
 	ErrNotFound          = errors.New("resource not found")
 	ErrForbidden         = errors.New("you do not have permission to manage this theatre")
 	ErrTheatreNotActive  = errors.New("theatre must be ACTIVE to perform this operation")
+	ErrShowTimeOverlap   = errors.New("show time overlaps with an existing show on this screen")
 )
 
 type Movie struct {
