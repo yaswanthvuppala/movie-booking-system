@@ -19,6 +19,10 @@ type Config struct {
     DBSSLMode  string
     RedisAddr  string
     JWTSecret  string
+
+    AdminName     string
+    AdminEmail    string
+    AdminPassword string
 }
 
 func LoadConfig() (*Config, error) {
@@ -29,15 +33,28 @@ func LoadConfig() (*Config, error) {
     }
 
     cfg := &Config{
-        AppPort:    os.Getenv("APP_PORT"),
-        DBHost:     os.Getenv("DB_HOST"),
-        DBPort:     os.Getenv("DB_PORT"),
-        DBUser:     os.Getenv("DB_USER"),
-        DBPassword: os.Getenv("DB_PASSWORD"),
-        DBName:     os.Getenv("DB_NAME"),
-        DBSSLMode:  os.Getenv("DB_SSLMODE"),
-        RedisAddr:  os.Getenv("REDIS_ADDR"),
-        JWTSecret:  os.Getenv("JWT_SECRET"),
+        AppPort:       os.Getenv("APP_PORT"),
+        DBHost:        os.Getenv("DB_HOST"),
+        DBPort:        os.Getenv("DB_PORT"),
+        DBUser:        os.Getenv("DB_USER"),
+        DBPassword:    os.Getenv("DB_PASSWORD"),
+        DBName:        os.Getenv("DB_NAME"),
+        DBSSLMode:     os.Getenv("DB_SSLMODE"),
+        RedisAddr:     os.Getenv("REDIS_ADDR"),
+        JWTSecret:     os.Getenv("JWT_SECRET"),
+        AdminName:     os.Getenv("ADMIN_NAME"),
+        AdminEmail:    os.Getenv("ADMIN_EMAIL"),
+        AdminPassword: os.Getenv("ADMIN_PASSWORD"),
+    }
+
+    if cfg.AdminName == "" {
+        cfg.AdminName = "Platform Admin"
+    }
+    if cfg.AdminEmail == "" {
+        cfg.AdminEmail = "admin@cinebook.in"
+    }
+    if cfg.AdminPassword == "" {
+        cfg.AdminPassword = "Admin@12345"
     }
 
     if cfg.AppPort == "" ||

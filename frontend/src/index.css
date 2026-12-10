@@ -2,6 +2,57 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #0F172A;
+    background-image:
+      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(225, 29, 72, 0.14), transparent 65%),
+      radial-gradient(ellipse 60% 40% at 90% 10%, rgba(56, 189, 248, 0.06), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0F172A;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #475569;
+  }
+}
+
+@layer components {
+  .cb-card {
+    @apply rounded-md bg-surface-container/90 border border-outline-variant/90 shadow-lg shadow-black/25 backdrop-blur-sm;
+  }
+
+  .cb-input {
+    @apply w-full rounded bg-surface/90 border border-outline-variant text-on-surface placeholder-on-surface-variant px-3.5 py-2.5 text-body-md transition-colors duration-state-change focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none;
+  }
+
+  .cb-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded bg-primary hover:bg-primary-hover text-on-primary px-5 py-2.5 font-label text-label-lg shadow-sm shadow-primary/25 transition-all duration-state-change disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .cb-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded bg-surface-container-high hover:bg-surface border border-outline-variant text-on-surface px-4 py-2 font-label text-label-md transition-colors duration-state-change disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+}
+
 .material-symbols-outlined {
   display: inline-block;
   width: 1em;

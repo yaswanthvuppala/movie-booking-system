@@ -4,11 +4,10 @@ import { getMovies, getMovieShows } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import MoviePoster from '../components/MoviePoster';
 
-const CITIES = ['All', 'Bangalore', 'Mumbai', 'Delhi', 'Hyderabad'];
-
 export default function ShowtimesPage() {
   const { id: movieId } = useParams();
-  const { city, setCity } = useAuth();
+  const { city, cities, setCity } = useAuth();
+  const cityOptions = ['All', ...cities];
 
   const [movie, setMovie] = useState(null);
   const [shows, setShows] = useState([]);
@@ -114,7 +113,7 @@ export default function ShowtimesPage() {
       <section className="flex flex-wrap items-center justify-between gap-4 bg-surface-container border border-outline-variant rounded-md p-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-label text-label-md text-on-surface-variant mr-1">Filter by City:</span>
-          {CITIES.map((c) => (
+          {cityOptions.map((c) => (
             <button
               key={c}
               type="button"

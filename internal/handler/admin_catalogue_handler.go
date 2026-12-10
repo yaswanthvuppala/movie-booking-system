@@ -17,15 +17,18 @@ import (
 type AdminCatalogueHandler struct {
 	movieRepo   domain.MovieRepository
 	theatreRepo domain.TheatreRepository
+	cityRepo    domain.CityRepository
 }
 
 func NewAdminCatalogueHandler(
 	movieRepo domain.MovieRepository,
 	theatreRepo domain.TheatreRepository,
+	cityRepo domain.CityRepository,
 ) *AdminCatalogueHandler {
 	return &AdminCatalogueHandler{
 		movieRepo:   movieRepo,
 		theatreRepo: theatreRepo,
+		cityRepo:    cityRepo,
 	}
 }
 
@@ -170,6 +173,26 @@ func (h *AdminCatalogueHandler) UpdateTheatreStatus(w http.ResponseWriter, r *ht
 	}
 
 	writeJSON(w, http.StatusOK, theatre)
+}
+
+func (h *AdminCatalogueHandler) CreateCity(w http.ResponseWriter, r *http.Request) {
+	var req domain.CreateCityRequest
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	city, err := h.cityRepo.CreateCity(r.Context(), req.Name)
+	if err != nil {
+		handleRepoError(w, err, "failed to create city")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, city)
 }
 
 func decodeStrictJSON(r *http.Request, dst any) error {

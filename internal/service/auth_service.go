@@ -97,6 +97,67 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*domai
 	return user, token, nil
 }
 
+func (s *AuthService) GetProfile(ctx context.Context, userID uuid.UUID) (*domain.User, error) {
+	return s.repo.GetByID(ctx, userID)
+}
+
+func (s *AuthService) UpdateProfile(ctx context.Context, userID uuid.UUID, name, currentPassword, newPassword string) (*domain.User, error) {
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return nil, errors.New("name is required")
+	}
+
+	var passwordHash *string
+	if newPassword != "" {
+		if len(newPassword) < 8 || len(newPassword) > 72 {
+			return nil, errors.New("new password must be between 8 and 72 characters")
+		}
+		existing, err := s.repo.GetByID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if err := bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(currentPassword)); err != nil {
+			return nil, domain.ErrInvalidCredentials
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+		if err != nil {
+			return nil, fmt.Errorf("hash password: %w", err)
+		}
+		h := string(hash)
+		passwordHash = &h
+	}
+
+	return s.repo.UpdateProfile(ctx, userID, trimmedName, passwordHash)
+}
+
+func (s *AuthService) EnsureAdminSeed(ctx context.Context, name, email, password string) error {
+	normalizedEmail := strings.TrimSpace(strings.ToLower(email))
+	if normalizedEmail == "" || password == "" {
+		return nil
+	}
+	if _, err := s.repo.GetByEmail(ctx, normalizedEmail); err == nil {
+		return nil
+	} else if !errors.Is(err, domain.ErrUserNotFound) {
+		return err
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("hash admin password: %w", err)
+	}
+
+	admin := &domain.User{
+		Name:         strings.TrimSpace(name),
+		Email:        normalizedEmail,
+		PasswordHash: string(hash),
+		Role:         domain.RolePlatformAdmin,
+	}
+	if err := s.repo.Create(ctx, admin); err != nil && !errors.Is(err, domain.ErrEmailAlreadyExists) {
+		return err
+	}
+	return nil
+}
+
 func (s *AuthService) ValidateToken(tokenString string) (*AuthClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &AuthClaims{}, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {

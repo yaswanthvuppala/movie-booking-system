@@ -89,3 +89,30 @@ func (r *UserRepo) GetByID(ctx context.Context, id uuid.UUID) (*domain.User, err
 
 	return &user, nil
 }
+
+func (r *UserRepo) UpdateProfile(ctx context.Context, id uuid.UUID, name string, passwordHash *string) (*domain.User, error) {
+	const query = `
+		UPDATE users
+		SET name = $2,
+		    password_hash = COALESCE($3, password_hash)
+		WHERE id = $1
+		RETURNING id, name, email, password_hash, role, created_at`
+
+	var user domain.User
+	err := r.pool.QueryRow(ctx, query, id, name, passwordHash).Scan(
+		&user.ID,
+		&user.Name,
+		&user.Email,
+		&user.PasswordHash,
+		&user.Role,
+		&user.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrUserNotFound
+		}
+		return nil, fmt.Errorf("update user profile: %w", err)
+	}
+
+	return &user, nil
+}

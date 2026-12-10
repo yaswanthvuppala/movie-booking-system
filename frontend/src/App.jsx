@@ -9,23 +9,56 @@ import CheckoutPage from './pages/CheckoutPage';
 import MyBookingsPage from './pages/MyBookingsPage';
 import PartnerPage from './pages/PartnerPage';
 import AdminPage from './pages/AdminPage';
+import ProfilePage from './pages/ProfilePage';
 
 function RequireRole({ role, children }) {
   const { user } = useAuth();
   if (!user) return <Navigate to="/auth" replace />;
-  if (role && user.role !== role) return <Navigate to="/" replace />;
+  if (role && user.role !== role) {
+    if (user.role === 'PARTNER') return <Navigate to="/partner" replace />;
+    if (user.role === 'PLATFORM_ADMIN') return <Navigate to="/a/admin" replace />;
+    return <Navigate to="/" replace />;
+  }
+  return children;
+}
+
+function CustomerOrGuestOnly({ children }) {
+  const { user } = useAuth();
+  if (user?.role === 'PARTNER') return <Navigate to="/partner" replace />;
+  if (user?.role === 'PLATFORM_ADMIN') return <Navigate to="/a/admin" replace />;
   return children;
 }
 
 export default function App() {
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-on-surface">
+    <div className="min-h-screen flex flex-col text-on-surface">
       <Navbar />
       <Routes>
-        <Route path="/" element={<HomePage />} />
+        <Route
+          path="/"
+          element={
+            <CustomerOrGuestOnly>
+              <HomePage />
+            </CustomerOrGuestOnly>
+          }
+        />
         <Route path="/auth" element={<AuthPage />} />
-        <Route path="/movies/:id/shows" element={<ShowtimesPage />} />
-        <Route path="/shows/:id/seats" element={<SeatSelectionPage />} />
+        <Route
+          path="/movies/:id/shows"
+          element={
+            <CustomerOrGuestOnly>
+              <ShowtimesPage />
+            </CustomerOrGuestOnly>
+          }
+        />
+        <Route
+          path="/shows/:id/seats"
+          element={
+            <CustomerOrGuestOnly>
+              <SeatSelectionPage />
+            </CustomerOrGuestOnly>
+          }
+        />
 
         <Route
           path="/bookings"
@@ -45,6 +78,15 @@ export default function App() {
         />
 
         <Route
+          path="/profile"
+          element={
+            <RequireRole>
+              <ProfilePage />
+            </RequireRole>
+          }
+        />
+
+        <Route
           path="/partner"
           element={
             <RequireRole role="PARTNER">
@@ -53,14 +95,9 @@ export default function App() {
           }
         />
 
-        <Route
-          path="/admin"
-          element={
-            <RequireRole role="PLATFORM_ADMIN">
-              <AdminPage />
-            </RequireRole>
-          }
-        />
+        {/* Dedicated Admin login + console route */}
+        <Route path="/a/admin" element={<AdminPage />} />
+        <Route path="/admin" element={<Navigate to="/a/admin" replace />} />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

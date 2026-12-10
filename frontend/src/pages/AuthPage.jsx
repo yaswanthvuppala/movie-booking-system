@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { loginUser, registerUser } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
@@ -12,12 +12,17 @@ export default function AuthPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const { saveAuth } = useAuth();
+  const { user, saveAuth } = useAuth();
   const navigate = useNavigate();
 
-  function redirectByRole(role) {
-    if (role === 'PARTNER') navigate('/partner');
-    else if (role === 'PLATFORM_ADMIN') navigate('/admin');
+  if (user) {
+    if (user.role === 'PARTNER') return <Navigate to="/partner" replace />;
+    if (user.role === 'PLATFORM_ADMIN') return <Navigate to="/a/admin" replace />;
+    return <Navigate to="/" replace />;
+  }
+
+  function redirectByRole(userRole) {
+    if (userRole === 'PARTNER') navigate('/partner');
     else navigate('/');
   }
 
@@ -32,6 +37,12 @@ export default function AuthPage() {
           ? await loginUser(email, password)
           : await registerUser(name, email, password, role);
 
+      if (data.user?.role === 'PLATFORM_ADMIN') {
+        setError('Invalid email or password.');
+        setLoading(false);
+        return;
+      }
+
       saveAuth(data);
       redirectByRole(data.user.role);
     } catch (err) {
@@ -43,11 +54,11 @@ export default function AuthPage() {
 
   return (
     <main className="flex-1 flex items-center justify-center px-4 py-12">
-      <section className="w-full max-w-md rounded-lg bg-surface-container border border-outline-variant p-6 sm:p-8 flex flex-col gap-6">
+      <section className="w-full max-w-md cb-card p-6 sm:p-8 flex flex-col gap-6">
         <div className="flex flex-col gap-1.5 text-center">
           <h1 className="font-headline text-headline-md text-on-surface">Welcome to CineBook</h1>
           <p className="font-body text-body-md text-on-surface-variant">
-            Book movie tickets, hold seats, and manage your passes.
+            Sign in as a customer or partner to manage bookings and shows.
           </p>
         </div>
 
@@ -59,7 +70,7 @@ export default function AuthPage() {
             onClick={() => { setMode('login'); setError(''); }}
             className={`py-2 rounded font-label text-label-lg transition-colors duration-state-change ${
               mode === 'login'
-                ? 'bg-surface-container-high text-on-surface'
+                ? 'bg-surface-container-high text-on-surface shadow-sm'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
@@ -72,7 +83,7 @@ export default function AuthPage() {
             onClick={() => { setMode('register'); setError(''); }}
             className={`py-2 rounded font-label text-label-lg transition-colors duration-state-change ${
               mode === 'register'
-                ? 'bg-surface-container-high text-on-surface'
+                ? 'bg-surface-container-high text-on-surface shadow-sm'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
@@ -127,7 +138,7 @@ export default function AuthPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Aarav Mehta"
-                  className="w-full rounded bg-surface border border-outline-variant text-on-surface placeholder-on-surface-variant px-3.5 py-2.5 text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                  className="cb-input"
                 />
               </label>
             </>
@@ -145,7 +156,7 @@ export default function AuthPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="aarav@cinebook.in"
-                className="w-full rounded bg-surface border border-outline-variant text-on-surface placeholder-on-surface-variant pl-10 pr-3.5 py-2.5 text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                className="cb-input pl-10"
               />
             </div>
           </label>
@@ -163,16 +174,12 @@ export default function AuthPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
-                className="w-full rounded bg-surface border border-outline-variant text-on-surface placeholder-on-surface-variant pl-10 pr-3.5 py-2.5 text-body-md focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                className="cb-input pl-10"
               />
             </div>
           </label>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded bg-primary hover:bg-primary-hover text-on-primary py-3 font-label text-label-lg transition-colors duration-state-change disabled:opacity-50"
-          >
+          <button type="submit" disabled={loading} className="w-full cb-btn-primary py-3">
             {loading
               ? 'Please wait...'
               : mode === 'login'

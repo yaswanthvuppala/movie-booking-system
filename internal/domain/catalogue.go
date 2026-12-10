@@ -48,11 +48,31 @@ type Theatre struct {
 }
 
 type Screen struct {
-	ID         uuid.UUID `json:"id"`
-	TheatreID  uuid.UUID `json:"theatre_id"`
-	ScreenName string    `json:"screen_name"`
-	Seats      []Seat    `json:"seats,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         uuid.UUID      `json:"id"`
+	TheatreID  uuid.UUID      `json:"theatre_id"`
+	ScreenName string         `json:"screen_name"`
+	TotalSeats int            `json:"total_seats,omitempty"`
+	SeatCounts map[string]int `json:"seat_counts,omitempty"`
+	Seats      []Seat         `json:"seats,omitempty"`
+	CreatedAt  time.Time      `json:"created_at"`
+}
+
+type City struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type CreateCityRequest struct {
+	Name string `json:"name"`
+}
+
+func (r *CreateCityRequest) Validate() error {
+	r.Name = strings.TrimSpace(r.Name)
+	if r.Name == "" || len(r.Name) > 100 {
+		return errors.New("city name is required and must be at most 100 characters")
+	}
+	return nil
 }
 
 type Seat struct {
@@ -217,12 +237,19 @@ func (r *CreateScreenRequest) Validate() error {
 	return nil
 }
 
+type SeatClassPrices struct {
+	Regular  *float64 `json:"regular,omitempty"`
+	Premium  *float64 `json:"premium,omitempty"`
+	Recliner *float64 `json:"recliner,omitempty"`
+}
+
 type CreateShowRequest struct {
-	MovieID   uuid.UUID `json:"movie_id"`
-	ScreenID  uuid.UUID `json:"screen_id"`
-	StartTime time.Time `json:"start_time"`
-	EndTime   time.Time `json:"end_time"`
-	Price     *float64  `json:"price"`
+	MovieID    uuid.UUID        `json:"movie_id"`
+	ScreenID   uuid.UUID        `json:"screen_id"`
+	StartTime  time.Time        `json:"start_time"`
+	EndTime    time.Time        `json:"end_time"`
+	Price      *float64         `json:"price,omitempty"`
+	SeatPrices *SeatClassPrices `json:"seat_prices,omitempty"`
 }
 
 func (r *CreateShowRequest) Validate() error {
@@ -241,10 +268,54 @@ func (r *CreateShowRequest) Validate() error {
 	if !r.EndTime.After(r.StartTime) {
 		return errors.New("end_time must be after start_time")
 	}
-	if r.Price == nil || *r.Price < 0 {
-		return errors.New("price is required and must be >= 0")
+	if r.Price != nil && *r.Price < 0 {
+		return errors.New("price must be >= 0")
+	}
+	if r.SeatPrices != nil {
+		if r.SeatPrices.Regular != nil && *r.SeatPrices.Regular < 0 {
+			return errors.New("seat_prices.regular must be >= 0")
+		}
+		if r.SeatPrices.Premium != nil && *r.SeatPrices.Premium < 0 {
+			return errors.New("seat_prices.premium must be >= 0")
+		}
+		if r.SeatPrices.Recliner != nil && *r.SeatPrices.Recliner < 0 {
+			return errors.New("seat_prices.recliner must be >= 0")
+		}
+	}
+	hasClassPrice := r.SeatPrices != nil &&
+		(r.SeatPrices.Regular != nil || r.SeatPrices.Premium != nil || r.SeatPrices.Recliner != nil)
+	if r.Price == nil && !hasClassPrice {
+		return errors.New("price or seat_prices is required and must be >= 0")
 	}
 	return nil
+}
+
+func (r CreateShowRequest) ResolvePrices() (regular, premium, recliner float64) {
+	var base float64
+	switch {
+	case r.Price != nil:
+		base = *r.Price
+	case r.SeatPrices != nil && r.SeatPrices.Regular != nil:
+		base = *r.SeatPrices.Regular
+	case r.SeatPrices != nil && r.SeatPrices.Premium != nil:
+		base = *r.SeatPrices.Premium
+	case r.SeatPrices != nil && r.SeatPrices.Recliner != nil:
+		base = *r.SeatPrices.Recliner
+	}
+
+	regular, premium, recliner = base, base, base
+	if r.SeatPrices != nil {
+		if r.SeatPrices.Regular != nil {
+			regular = *r.SeatPrices.Regular
+		}
+		if r.SeatPrices.Premium != nil {
+			premium = *r.SeatPrices.Premium
+		}
+		if r.SeatPrices.Recliner != nil {
+			recliner = *r.SeatPrices.Recliner
+		}
+	}
+	return regular, premium, recliner
 }
 
 type UpdateTheatreStatusRequest struct {
@@ -284,4 +355,9 @@ type ShowRepository interface {
 	CreateShow(ctx context.Context, req CreateShowRequest) (*Show, error)
 	ListShowsByMovie(ctx context.Context, movieID uuid.UUID, city string) ([]ShowDetails, error)
 	ListSeatsByShow(ctx context.Context, showID uuid.UUID) ([]ShowSeat, error)
+}
+
+type CityRepository interface {
+	CreateCity(ctx context.Context, name string) (*City, error)
+	ListCities(ctx context.Context) ([]City, error)
 }

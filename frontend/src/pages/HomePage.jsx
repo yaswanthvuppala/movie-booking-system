@@ -4,10 +4,9 @@ import { getMovies } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import MoviePoster from '../components/MoviePoster';
 
-const CITIES = ['All', 'Bangalore', 'Mumbai', 'Delhi', 'Hyderabad'];
-
 export default function HomePage() {
-  const { city, setCity } = useAuth();
+  const { city, cities, setCity } = useAuth();
+  const cityOptions = ['All', ...cities];
   const [movies, setMovies] = useState([]);
   const [selectedLang, setSelectedLang] = useState('All');
   const [search, setSearch] = useState('');
@@ -93,7 +92,7 @@ export default function HomePage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-label text-label-md text-on-surface-variant mr-1">City:</span>
-            {CITIES.map((c) => (
+            {cityOptions.map((c) => (
               <button
                 key={c}
                 type="button"

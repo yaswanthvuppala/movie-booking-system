@@ -43,6 +43,11 @@ func main() {
 
 	userRepo := repository.NewUserRepo(pool)
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret)
+	seedCtx, seedCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := authService.EnsureAdminSeed(seedCtx, cfg.AdminName, cfg.AdminEmail, cfg.AdminPassword); err != nil {
+		log.Printf("warning: failed to seed platform admin account: %v", err)
+	}
+	seedCancel()
 	authHandler := handler.NewAuthHandler(authService)
 
 	movieRepo := repository.NewMovieRepo(pool)
@@ -50,6 +55,7 @@ func main() {
 	screenRepo := repository.NewScreenRepo(pool)
 	showRepo := repository.NewShowRepo(pool)
 	bookingRepo := repository.NewBookingRepo(pool)
+	cityRepo := repository.NewCityRepo(pool)
 
 	var seatLockProvider domain.SeatLockProvider
 	if rdb != nil {
@@ -60,9 +66,9 @@ func main() {
 	bookingService := service.NewBookingService(bookingRepo, seatLockProvider, rdb)
 	showService := service.NewShowService(showRepo, rdb)
 
-	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo)
+	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, cityRepo)
 	partnerHandler := handler.NewPartnerHandler(partnerService)
-	browseHandler := handler.NewBrowseHandler(movieRepo, showService)
+	browseHandler := handler.NewBrowseHandler(movieRepo, showService, cityRepo)
 	bookingHandler := handler.NewBookingHandler(bookingService)
 
 	requireAuth := middleware.RequireAuth(authService)
@@ -105,9 +111,14 @@ func main() {
 	// Public auth & browsing routes (/api/v1/...)
 	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
+	mux.HandleFunc("GET /api/v1/cities", browseHandler.ListCities)
 	mux.HandleFunc("GET /api/v1/movies", browseHandler.ListMovies)
 	mux.HandleFunc("GET /api/v1/movies/{id}/shows", browseHandler.ListMovieShows)
 	mux.HandleFunc("GET /api/v1/shows/{id}/seats", browseHandler.ListShowSeats)
+
+	// Authenticated profile routes (all roles)
+	mux.Handle("GET /api/v1/profile", requireAuth(http.HandlerFunc(authHandler.GetProfile)))
+	mux.Handle("PATCH /api/v1/profile", requireAuth(http.HandlerFunc(authHandler.UpdateProfile)))
 
 	// Customer booking routes (/api/v1/...)
 	mux.Handle("GET /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.ListBookings))
@@ -123,6 +134,7 @@ func main() {
 	mux.Handle("POST /api/v1/partner/shows", withRole(domain.RolePartner, partnerHandler.CreateShow))
 
 	// Platform admin routes (/api/v1/admin/...)
+	mux.Handle("POST /api/v1/admin/cities", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.CreateCity))
 	mux.Handle("POST /api/v1/admin/movies", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.CreateMovie))
 	mux.Handle("POST /api/v1/admin/movies/{id}/poster", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.UploadMoviePoster))
 	mux.Handle("GET /api/v1/admin/theatres", withRole(domain.RolePlatformAdmin, adminCatalogueHandler.ListTheatres))

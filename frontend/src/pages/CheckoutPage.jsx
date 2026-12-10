@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { cancelBooking, confirmBooking, getBookingById } from '../api/client';
+import MoviePoster from '../components/MoviePoster';
 import StatusBadge from '../components/StatusBadge';
 
 export default function CheckoutPage() {
@@ -12,10 +13,6 @@ export default function CheckoutPage() {
   const [loading, setLoading] = useState(!location.state?.booking);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState('');
-
-  const movie = location.state?.movie;
-  const show = location.state?.show;
-  const selectedSeats = location.state?.selectedSeats;
 
   useEffect(() => {
     let active = true;
@@ -57,7 +54,6 @@ export default function CheckoutPage() {
       setBooking(updated);
     } catch (err) {
       setError(err.message);
-      // Reload booking so EXPIRED state is reflected if hold timed out
       try {
         const latest = await getBookingById(bookingId);
         setBooking(latest);
@@ -86,10 +82,10 @@ export default function CheckoutPage() {
     return `${mins}:${rem}`;
   }
 
-  if (loading) {
+  if (loading && !booking) {
     return (
       <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-10">
-        <div className="h-72 rounded-md bg-surface-container border border-outline-variant animate-pulse" />
+        <div className="h-72 cb-card animate-pulse" />
       </main>
     );
   }
@@ -110,12 +106,25 @@ export default function CheckoutPage() {
   const isPending = booking.status === 'PENDING';
   const isTimerZero = isPending && booking.expires_at && secondsLeft === 0;
 
+  const movieTitle = booking.movie_title || location.state?.movie?.title || 'Movie Ticket Reservation';
+  const posterUrl = booking.movie_poster_url || location.state?.movie?.poster_url;
+  const language = booking.movie_language || location.state?.movie?.language;
+  const theatreLine = booking.theatre_name
+    ? `${booking.theatre_name}${booking.city ? `, ${booking.city}` : ''}${booking.screen_name ? ` · ${booking.screen_name}` : ''}`
+    : location.state?.show
+    ? `${location.state.show.theatre_name}, ${location.state.show.city} · ${location.state.show.screen_name}`
+    : '';
+  const showStart = booking.show_start_time || location.state?.show?.start_time;
+  const seatDetails = booking.seats && booking.seats.length > 0 ? booking.seats : location.state?.selectedSeats;
+
   return (
     <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-10 flex flex-col gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="font-headline text-headline-lg text-on-surface">Booking Checkout</h1>
-          <p className="font-mono text-body-sm text-on-surface-variant">Booking ID: {booking.id}</p>
+          <h1 className="font-headline text-headline-lg text-on-surface">Booking Details</h1>
+          <p className="font-mono text-body-sm text-on-surface-variant">
+            Reference #{booking.id.slice(0, 8).toUpperCase()}
+          </p>
         </div>
         <StatusBadge value={booking.status} />
       </div>
@@ -171,10 +180,7 @@ export default function CheckoutPage() {
               </span>
             </div>
           </div>
-          <Link
-            to={`/shows/${booking.show_id}/seats`}
-            className="shrink-0 rounded bg-surface-container border border-outline-variant px-4 py-2 text-on-surface font-label text-label-md"
-          >
+          <Link to={`/shows/${booking.show_id}/seats`} className="cb-btn-secondary shrink-0">
             Select Seats
           </Link>
         </section>
@@ -187,28 +193,45 @@ export default function CheckoutPage() {
       )}
 
       {/* Booking Summary Card */}
-      <section className="rounded-md bg-surface-container border border-outline-variant p-6 flex flex-col gap-5">
-        <div className="flex items-center justify-between border-b border-outline-variant pb-4">
-          <div>
-            <h2 className="font-headline text-title-lg text-on-surface">
-              {movie?.title || 'Movie Ticket Reservation'}
-            </h2>
-            <p className="font-body text-body-md text-on-surface-variant">
-              {show
-                ? `${show.theatre_name}, ${show.city} · ${show.screen_name}`
-                : `Show ID: ${booking.show_id}`}
-            </p>
+      <section className="cb-card p-6 flex flex-col gap-5">
+        <div className="flex items-start justify-between gap-4 border-b border-outline-variant pb-4">
+          <div className="flex items-center gap-4">
+            <div className="w-14 shrink-0 aspect-[2/3] rounded overflow-hidden border border-outline-variant">
+              <MoviePoster title={movieTitle} language={language} posterUrl={posterUrl} compact />
+            </div>
+            <div>
+              <h2 className="font-headline text-title-lg text-on-surface">{movieTitle}</h2>
+              {theatreLine && (
+                <p className="font-body text-body-md text-on-surface-variant">{theatreLine}</p>
+              )}
+              {showStart && (
+                <p className="font-body text-body-sm text-on-surface-variant tabular-nums mt-0.5">
+                  Showtime: {new Date(showStart).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                </p>
+              )}
+            </div>
           </div>
           <StatusBadge value={booking.status} />
         </div>
 
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-body-md">
-          <div>
+          <div className="sm:col-span-2">
             <dt className="font-label text-label-sm text-on-surface-variant uppercase">Seats</dt>
-            <dd className="font-mono text-title-md text-on-surface mt-1">
-              {selectedSeats
-                ? selectedSeats.map((s) => `${s.row_label}${s.seat_number}`).join(', ')
-                : `${booking.seat_ids?.length || 0} Seat(s)`}
+            <dd className="mt-2 flex flex-wrap gap-2">
+              {seatDetails && seatDetails.length > 0 ? (
+                seatDetails.map((s) => (
+                  <span
+                    key={s.seat_id}
+                    className="inline-flex items-center gap-2 rounded bg-surface border border-outline-variant px-3 py-1.5 font-mono text-mono-sm text-on-surface"
+                  >
+                    <strong>{s.row_label}{s.seat_number}</strong>
+                    {s.seat_type && <span className="capitalize text-on-surface-variant">({s.seat_type})</span>}
+                    {s.price !== undefined && <span className="text-on-surface-variant">₹{s.price}</span>}
+                  </span>
+                ))
+              ) : (
+                <span className="font-mono text-title-md text-on-surface">{booking.seat_ids?.length || 0} Seat(s)</span>
+              )}
             </dd>
           </div>
           <div>
@@ -218,7 +241,7 @@ export default function CheckoutPage() {
             </dd>
           </div>
           <div>
-            <dt className="font-label text-label-sm text-on-surface-variant uppercase">Created At</dt>
+            <dt className="font-label text-label-sm text-on-surface-variant uppercase">Booked On</dt>
             <dd className="font-body text-body-md text-on-surface-variant mt-1">
               {new Date(booking.created_at).toLocaleString()}
             </dd>
@@ -226,10 +249,7 @@ export default function CheckoutPage() {
         </dl>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-outline-variant">
-          <Link
-            to="/bookings"
-            className="font-label text-label-md text-on-surface-variant hover:text-on-surface"
-          >
+          <Link to="/bookings" className="font-label text-label-md text-on-surface-variant hover:text-on-surface">
             View All My Bookings
           </Link>
 
@@ -250,7 +270,7 @@ export default function CheckoutPage() {
                 type="button"
                 disabled={actionLoading}
                 onClick={handleConfirm}
-                className="rounded bg-primary hover:bg-primary-hover text-on-primary px-6 py-2.5 font-label text-label-lg transition-colors duration-state-change disabled:opacity-50"
+                className="cb-btn-primary px-6"
               >
                 {actionLoading ? 'Processing...' : 'Confirm Booking'}
               </button>

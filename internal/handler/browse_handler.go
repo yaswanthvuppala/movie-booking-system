@@ -13,13 +13,25 @@ import (
 type BrowseHandler struct {
 	movieRepo   domain.MovieRepository
 	showService *service.ShowService
+	cityRepo    domain.CityRepository
 }
 
-func NewBrowseHandler(movieRepo domain.MovieRepository, showService *service.ShowService) *BrowseHandler {
+func NewBrowseHandler(movieRepo domain.MovieRepository, showService *service.ShowService, cityRepo domain.CityRepository) *BrowseHandler {
 	return &BrowseHandler{
 		movieRepo:   movieRepo,
 		showService: showService,
+		cityRepo:    cityRepo,
 	}
+}
+
+func (h *BrowseHandler) ListCities(w http.ResponseWriter, r *http.Request) {
+	cities, err := h.cityRepo.ListCities(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list cities")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"cities": cities})
 }
 
 func (h *BrowseHandler) ListMovies(w http.ResponseWriter, r *http.Request) {

@@ -25,15 +25,35 @@ var (
 	ErrBookingInvalidState = errors.New("booking cannot be modified in its current status")
 )
 
+type BookingSeatDetail struct {
+	SeatID     uuid.UUID `json:"seat_id"`
+	RowLabel   string    `json:"row_label"`
+	SeatNumber int       `json:"seat_number"`
+	SeatType   string    `json:"seat_type"`
+	Price      float64   `json:"price"`
+}
+
 type Booking struct {
-	ID          uuid.UUID   `json:"id"`
-	UserID      uuid.UUID   `json:"user_id"`
-	ShowID      uuid.UUID   `json:"show_id"`
-	SeatIDs     []uuid.UUID `json:"seat_ids"`
-	Status      string      `json:"status"`
-	TotalAmount float64     `json:"total_amount"`
-	ExpiresAt   *time.Time  `json:"expires_at,omitempty"`
-	CreatedAt   time.Time   `json:"created_at"`
+	ID                   uuid.UUID           `json:"id"`
+	UserID               uuid.UUID           `json:"user_id"`
+	ShowID               uuid.UUID           `json:"show_id"`
+	SeatIDs              []uuid.UUID         `json:"seat_ids"`
+	Seats                []BookingSeatDetail `json:"seats,omitempty"`
+	MovieID              uuid.UUID           `json:"movie_id,omitempty"`
+	MovieTitle           string              `json:"movie_title,omitempty"`
+	MoviePosterURL       string              `json:"movie_poster_url,omitempty"`
+	MovieLanguage        string              `json:"movie_language,omitempty"`
+	MovieDurationMinutes int                 `json:"movie_duration_minutes,omitempty"`
+	TheatreName          string              `json:"theatre_name,omitempty"`
+	TheatreAddress       string              `json:"theatre_address,omitempty"`
+	City                 string              `json:"city,omitempty"`
+	ScreenName           string              `json:"screen_name,omitempty"`
+	ShowStartTime        *time.Time          `json:"show_start_time,omitempty"`
+	ShowEndTime          *time.Time          `json:"show_end_time,omitempty"`
+	Status               string              `json:"status"`
+	TotalAmount          float64             `json:"total_amount"`
+	ExpiresAt            *time.Time          `json:"expires_at,omitempty"`
+	CreatedAt            time.Time           `json:"created_at"`
 }
 
 type CreateBookingRequest struct {

@@ -47,6 +47,20 @@ func (r *fakeUserRepo) GetByID(_ context.Context, id uuid.UUID) (*domain.User, e
 	return nil, domain.ErrUserNotFound
 }
 
+func (r *fakeUserRepo) UpdateProfile(_ context.Context, id uuid.UUID, name string, passwordHash *string) (*domain.User, error) {
+	for _, u := range r.usersByEmail {
+		if u.ID == id {
+			u.Name = name
+			if passwordHash != nil {
+				u.PasswordHash = *passwordHash
+			}
+			copyUser := *u
+			return &copyUser, nil
+		}
+	}
+	return nil, domain.ErrUserNotFound
+}
+
 func TestAuthServiceRegisterRoles(t *testing.T) {
 	ctx := context.Background()
 
@@ -89,4 +103,37 @@ func TestAuthServiceRegisterRoles(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAuthServiceProfileAndAdminSeed(t *testing.T) {
+	ctx := context.Background()
+	svc := NewAuthService(newFakeUserRepo(), "test-secret")
+
+	if err := svc.EnsureAdminSeed(ctx, "Platform Admin", "admin@cinebook.in", "Admin@12345"); err != nil {
+		t.Fatalf("EnsureAdminSeed failed: %v", err)
+	}
+	// Idempotent second call
+	if err := svc.EnsureAdminSeed(ctx, "Platform Admin", "admin@cinebook.in", "Admin@12345"); err != nil {
+		t.Fatalf("second EnsureAdminSeed failed: %v", err)
+	}
+
+	adminUser, _, err := svc.Login(ctx, "admin@cinebook.in", "Admin@12345")
+	if err != nil {
+		t.Fatalf("admin Login failed: %v", err)
+	}
+	if adminUser.Role != domain.RolePlatformAdmin {
+		t.Fatalf("expected role %s, got %s", domain.RolePlatformAdmin, adminUser.Role)
+	}
+
+	updated, err := svc.UpdateProfile(ctx, adminUser.ID, "Updated Admin", "Admin@12345", "NewAdmin@12345")
+	if err != nil {
+		t.Fatalf("UpdateProfile failed: %v", err)
+	}
+	if updated.Name != "Updated Admin" {
+		t.Fatalf("expected updated name, got %s", updated.Name)
+	}
+
+	if _, _, err := svc.Login(ctx, "admin@cinebook.in", "NewAdmin@12345"); err != nil {
+		t.Fatalf("login with new password failed: %v", err)
+	}
 }

@@ -39,7 +39,16 @@ export const registerUser = (name, email, password, role = 'CUSTOMER') =>
     body: JSON.stringify({ name, email, password, role }),
   });
 
+export const getProfile = () => request('/api/v1/profile');
+
+export const updateProfile = (payload) =>
+  request('/api/v1/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+
 // Public Browsing
+export const getCities = () => request('/api/v1/cities');
 export const getMovies = (city = '') => {
   const query = city && city !== 'All' ? `?city=${encodeURIComponent(city)}` : '';
   return request(`/api/v1/movies${query}`);
@@ -96,6 +105,12 @@ export const createPartnerShow = (payload) =>
 
 // Platform Admin
 export const getAdminTheatres = () => request('/api/v1/admin/theatres');
+
+export const createAdminCity = (name) =>
+  request('/api/v1/admin/cities', {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
 
 export const updateTheatreStatus = (theatreId, status) =>
   request(`/api/v1/admin/theatres/${theatreId}/status`, {

@@ -128,6 +128,10 @@ func (r *BookingRepo) HoldSeats(ctx context.Context, userID, showID uuid.UUID, s
 		return nil, fmt.Errorf("commit hold seats tx: %w", err)
 	}
 
+	if err := r.hydrateBookingDetails(ctx, booking); err != nil {
+		return nil, err
+	}
+
 	return booking, nil
 }
 
@@ -238,6 +242,9 @@ func (r *BookingRepo) ConfirmBooking(ctx context.Context, userID, bookingID uuid
 
 	booking.Status = domain.BookingStatusConfirmed
 	booking.SeatIDs = expectedSeatIDs
+	if err := r.hydrateBookingDetails(ctx, &booking); err != nil {
+		return nil, err
+	}
 	return &booking, nil
 }
 
@@ -311,6 +318,9 @@ func (r *BookingRepo) CancelBooking(ctx context.Context, userID, bookingID uuid.
 
 	booking.Status = domain.BookingStatusCancelled
 	booking.SeatIDs = seatIDs
+	if err := r.hydrateBookingDetails(ctx, &booking); err != nil {
+		return nil, err
+	}
 	return &booking, nil
 }
 
@@ -360,6 +370,10 @@ func (r *BookingRepo) GetBookingByID(ctx context.Context, userID, bookingID uuid
 		}
 	}
 
+	if err := r.hydrateBookingDetails(ctx, &booking); err != nil {
+		return nil, err
+	}
+
 	return &booking, nil
 }
 
@@ -396,9 +410,74 @@ func (r *BookingRepo) ListBookingsByUser(ctx context.Context, userID uuid.UUID) 
 			return nil, err
 		}
 		bookings[i].SeatIDs = seatIDs
+		if err := r.hydrateBookingDetails(ctx, &bookings[i]); err != nil {
+			return nil, err
+		}
 	}
 
 	return bookings, nil
+}
+
+func (r *BookingRepo) hydrateBookingDetails(ctx context.Context, booking *domain.Booking) error {
+	const showQuery = `
+		SELECT m.id, m.title, COALESCE(m.poster_url, ''), m.language, m.duration_minutes,
+		       t.name, t.address, t.city, sc.screen_name,
+		       s.start_time, s.end_time
+		FROM shows s
+		JOIN movies m ON m.id = s.movie_id
+		JOIN screens sc ON sc.id = s.screen_id
+		JOIN theatres t ON t.id = sc.theatre_id
+		WHERE s.id = $1`
+
+	var startTime, endTime time.Time
+	err := r.pool.QueryRow(ctx, showQuery, booking.ShowID).Scan(
+		&booking.MovieID,
+		&booking.MovieTitle,
+		&booking.MoviePosterURL,
+		&booking.MovieLanguage,
+		&booking.MovieDurationMinutes,
+		&booking.TheatreName,
+		&booking.TheatreAddress,
+		&booking.City,
+		&booking.ScreenName,
+		&startTime,
+		&endTime,
+	)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("query booking show details: %w", err)
+	}
+	if err == nil {
+		booking.ShowStartTime = &startTime
+		booking.ShowEndTime = &endTime
+	}
+
+	const seatsQuery = `
+		SELECT bs.seat_id, st.row_label, st.seat_number, st.seat_type, ss.price::float8
+		FROM booking_seats bs
+		JOIN seats st ON st.id = bs.seat_id
+		JOIN show_seats ss ON ss.show_id = $1 AND ss.seat_id = bs.seat_id
+		WHERE bs.booking_id = $2
+		ORDER BY st.row_label ASC, st.seat_number ASC`
+
+	rows, err := r.pool.Query(ctx, seatsQuery, booking.ShowID, booking.ID)
+	if err != nil {
+		return fmt.Errorf("query booking seat details: %w", err)
+	}
+	defer rows.Close()
+
+	details := make([]domain.BookingSeatDetail, 0, len(booking.SeatIDs))
+	for rows.Next() {
+		var d domain.BookingSeatDetail
+		if err := rows.Scan(&d.SeatID, &d.RowLabel, &d.SeatNumber, &d.SeatType, &d.Price); err != nil {
+			return fmt.Errorf("scan booking seat detail: %w", err)
+		}
+		details = append(details, d)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate booking seat details: %w", err)
+	}
+	booking.Seats = details
+	return nil
 }
 
 type seatQuerier interface {

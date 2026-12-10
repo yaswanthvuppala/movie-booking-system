@@ -144,7 +144,7 @@ func (r *TheatreRepo) CreateTheatre(ctx context.Context, partnerID uuid.UUID, re
 		RETURNING id, partner_id, name, address, city, status, created_at`
 
 	var theatre domain.Theatre
-	err := r.pool.QueryRow(ctx, query, partnerID, req.Name, req.Address, req.City, domain.TheatreStatusActive).Scan(
+	err := r.pool.QueryRow(ctx, query, partnerID, req.Name, req.Address, req.City, domain.TheatreStatusPendingApproval).Scan(
 		&theatre.ID,
 		&theatre.PartnerID,
 		&theatre.Name,
@@ -263,6 +263,37 @@ func (r *TheatreRepo) ListTheatresByPartner(ctx context.Context, partnerID uuid.
 			return nil, fmt.Errorf("iterate screens: %w", err)
 		}
 		sRows.Close()
+
+		for j := range screens {
+			cRows, err := r.pool.Query(
+				ctx,
+				`SELECT seat_type, COUNT(*) FROM seats WHERE screen_id = $1 GROUP BY seat_type`,
+				screens[j].ID,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("count screen seats: %w", err)
+			}
+			counts := make(map[string]int)
+			total := 0
+			for cRows.Next() {
+				var seatType string
+				var cnt int
+				if err := cRows.Scan(&seatType, &cnt); err != nil {
+					cRows.Close()
+					return nil, fmt.Errorf("scan seat count: %w", err)
+				}
+				counts[seatType] = cnt
+				total += cnt
+			}
+			if err := cRows.Err(); err != nil {
+				cRows.Close()
+				return nil, fmt.Errorf("iterate seat counts: %w", err)
+			}
+			cRows.Close()
+			screens[j].SeatCounts = counts
+			screens[j].TotalSeats = total
+		}
+
 		theatres[i].Screens = screens
 	}
 
@@ -417,13 +448,21 @@ func (r *ShowRepo) CreateShow(ctx context.Context, req domain.CreateShowRequest)
 		return nil, fmt.Errorf("insert show: %w", mapPgError(err))
 	}
 
+	regularPrice, premiumPrice, reclinerPrice := req.ResolvePrices()
+
 	const initShowSeatsQuery = `
 		INSERT INTO show_seats (show_id, screen_id, seat_id, status, price)
-		SELECT $2, screen_id, id, 'available', $3
+		SELECT $2, screen_id, id, 'available',
+		       CASE seat_type
+		           WHEN 'regular'  THEN $3::numeric
+		           WHEN 'premium'  THEN $4::numeric
+		           WHEN 'recliner' THEN $5::numeric
+		           ELSE $3::numeric
+		       END
 		FROM seats
 		WHERE screen_id = $1`
 
-	tag, err := tx.Exec(ctx, initShowSeatsQuery, req.ScreenID, show.ID, *req.Price)
+	tag, err := tx.Exec(ctx, initShowSeatsQuery, req.ScreenID, show.ID, regularPrice, premiumPrice, reclinerPrice)
 	if err != nil {
 		return nil, fmt.Errorf("initialize show seats: %w", mapPgError(err))
 	}
@@ -545,6 +584,54 @@ func (r *ShowRepo) ListSeatsByShow(ctx context.Context, showID uuid.UUID) ([]dom
 	}
 
 	return seats, nil
+}
+
+type CityRepo struct {
+	pool *pgxpool.Pool
+}
+
+func NewCityRepo(pool *pgxpool.Pool) *CityRepo {
+	return &CityRepo{pool: pool}
+}
+
+func (r *CityRepo) CreateCity(ctx context.Context, name string) (*domain.City, error) {
+	const query = `
+		INSERT INTO cities (name)
+		VALUES ($1)
+		RETURNING id, name, created_at`
+
+	var city domain.City
+	err := r.pool.QueryRow(ctx, query, strings.TrimSpace(name)).Scan(&city.ID, &city.Name, &city.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("create city: %w", mapPgError(err))
+	}
+	return &city, nil
+}
+
+func (r *CityRepo) ListCities(ctx context.Context) ([]domain.City, error) {
+	const query = `
+		SELECT id, name, created_at
+		FROM cities
+		ORDER BY LOWER(name) ASC`
+
+	rows, err := r.pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list cities: %w", err)
+	}
+	defer rows.Close()
+
+	cities := make([]domain.City, 0)
+	for rows.Next() {
+		var c domain.City
+		if err := rows.Scan(&c.ID, &c.Name, &c.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan city: %w", err)
+		}
+		cities = append(cities, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate cities: %w", err)
+	}
+	return cities, nil
 }
 
 func mapPgError(err error) error {
