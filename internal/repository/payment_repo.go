@@ -438,18 +438,25 @@ func finalizeRefundTx(
 
 func lockPaymentForWebhook(ctx context.Context, tx pgx.Tx, payload domain.PaymentWebhookPayload) (*domain.Payment, error) {
 	var whereClause string
-	var arg any
+	var args []any
 
 	switch {
 	case payload.PaymentID != uuid.Nil:
 		whereClause = "id = $1"
-		arg = payload.PaymentID
+		args = []any{payload.PaymentID}
 	case strings.TrimSpace(payload.IdempotencyKey) != "":
 		whereClause = "idempotency_key = $1"
-		arg = strings.TrimSpace(payload.IdempotencyKey)
+		args = []any{strings.TrimSpace(payload.IdempotencyKey)}
 	case strings.TrimSpace(payload.GatewayRef) != "":
-		whereClause = "gateway_ref = $1"
-		arg = strings.TrimSpace(payload.GatewayRef)
+		primaryRef := strings.TrimSpace(payload.GatewayRef)
+		altRef := strings.TrimSpace(payload.AlternateGatewayRef)
+		if altRef != "" && altRef != primaryRef {
+			whereClause = "gateway_ref IN ($1, $2)"
+			args = []any{primaryRef, altRef}
+		} else {
+			whereClause = "gateway_ref = $1"
+			args = []any{primaryRef}
+		}
 	default:
 		return nil, domain.ErrPaymentNotFound
 	}
@@ -463,7 +470,7 @@ func lockPaymentForWebhook(ctx context.Context, tx pgx.Tx, payload domain.Paymen
 	)
 
 	var p domain.Payment
-	err := tx.QueryRow(ctx, query, arg).Scan(
+	err := tx.QueryRow(ctx, query, args...).Scan(
 		&p.ID,
 		&p.BookingID,
 		&p.IdempotencyKey,

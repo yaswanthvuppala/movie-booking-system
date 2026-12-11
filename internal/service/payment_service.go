@@ -87,9 +87,16 @@ func (s *PaymentService) InitiatePayment(
 	return updated, true, nil
 }
 
-// VerifyWebhookSignature validates X-Webhook-Signature using constant-time HMAC-SHA256 comparison.
+type webhookSignatureVerifier interface {
+	VerifyWebhookSignature(rawBody []byte, signature string) bool
+}
+
+// VerifyWebhookSignature validates webhook HMAC-SHA256 signatures in constant time.
 func (s *PaymentService) VerifyWebhookSignature(rawBody []byte, signatureHeader string) bool {
 	if len(s.webhookSecret) == 0 {
+		if verifier, ok := s.gateway.(webhookSignatureVerifier); ok {
+			return verifier.VerifyWebhookSignature(rawBody, signatureHeader)
+		}
 		return false
 	}
 
@@ -134,11 +141,92 @@ func (s *PaymentService) ProcessWebhook(
 		return res, nil
 	}
 
-	if res.RefundRequired {
+	s.finalizeWebhookPostCommit(ctx, res, "")
+	return res, nil
+}
+
+// ProcessRazorpayWebhook processes Razorpay payment.captured, order.paid, and payment.failed events idempotently.
+func (s *PaymentService) ProcessRazorpayWebhook(
+	ctx context.Context,
+	rawBody []byte,
+	signatureHeader string,
+	envelope domain.RazorpayWebhookEnvelope,
+) (*domain.WebhookResult, error) {
+	if !s.VerifyWebhookSignature(rawBody, signatureHeader) {
+		return nil, domain.ErrInvalidWebhookSignature
+	}
+
+	event := strings.TrimSpace(envelope.Event)
+	var targetStatus string
+	switch event {
+	case "payment.captured", "order.paid":
+		targetStatus = domain.PaymentStatusSucceeded
+	case "payment.failed":
+		targetStatus = domain.PaymentStatusFailed
+	default:
+		return &domain.WebhookResult{
+			Ignored: true,
+			Event:   event,
+		}, nil
+	}
+
+	razorpayPaymentID, orderID, _ := extractRazorpayWebhookFields(envelope)
+	if orderID == "" {
+		return nil, errors.New("razorpay webhook missing payload.payment.entity.order_id")
+	}
+
+	res, err := s.repo.ProcessPaymentWebhook(ctx, domain.PaymentWebhookPayload{
+		GatewayRef:          orderID,
+		AlternateGatewayRef: razorpayPaymentID,
+		Status:              targetStatus,
+	})
+	if err != nil {
+		return nil, err
+	}
+	res.Event = event
+	if res.AlreadyProcessed {
+		return res, nil
+	}
+
+	s.finalizeWebhookPostCommit(ctx, res, razorpayPaymentID)
+	return res, nil
+}
+
+func extractRazorpayWebhookFields(envelope domain.RazorpayWebhookEnvelope) (razorpayPaymentID, orderID, status string) {
+	if envelope.Payload.Payment != nil {
+		razorpayPaymentID = strings.TrimSpace(envelope.Payload.Payment.Entity.ID)
+		orderID = strings.TrimSpace(envelope.Payload.Payment.Entity.OrderID)
+		status = strings.TrimSpace(envelope.Payload.Payment.Entity.Status)
+	}
+	if orderID == "" && envelope.Payload.Order != nil {
+		orderID = strings.TrimSpace(envelope.Payload.Order.Entity.ID)
+	}
+	return razorpayPaymentID, orderID, status
+}
+
+func (s *PaymentService) finalizeWebhookPostCommit(
+	ctx context.Context,
+	res *domain.WebhookResult,
+	razorpayPaymentID string,
+) {
+	if res.RefundRequired && res.Payment != nil {
+		refundTargetID := strings.TrimSpace(razorpayPaymentID)
+		if refundTargetID != "" && refundTargetID != res.Payment.GatewayRef {
+			updated, err := s.repo.UpdateGatewayRef(ctx, res.Payment.ID, refundTargetID)
+			if err != nil {
+				log.Printf("warning: failed to store razorpay payment id %s for payment %s: %v", refundTargetID, res.Payment.ID, err)
+				res.Payment.GatewayRef = refundTargetID
+			} else {
+				res.Payment = updated
+			}
+		} else if refundTargetID == "" {
+			refundTargetID = res.Payment.GatewayRef
+		}
+
 		if _, err := s.gateway.Refund(ctx, domain.RefundRequest{
 			PaymentID:  res.Payment.ID,
 			BookingID:  res.Payment.BookingID,
-			GatewayRef: res.Payment.GatewayRef,
+			GatewayRef: refundTargetID,
 			Amount:     res.Payment.Amount,
 			Reason:     "seat_lock_expired_mid_payment",
 		}); err != nil {
@@ -158,6 +246,4 @@ func (s *PaymentService) ProcessWebhook(
 			log.Printf("warning: redis DEL failed for key %s on webhook: %v", cacheKey, err)
 		}
 	}
-
-	return res, nil
 }

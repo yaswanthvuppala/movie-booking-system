@@ -1,9 +1,7 @@
 package handler
 
 import (
-	"bytes"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
@@ -13,8 +11,6 @@ import (
 	"movie-booking-system/internal/middleware"
 	"movie-booking-system/internal/service"
 )
-
-const maxWebhookBodySize = 1 << 20 // 1 MB
 
 type PaymentHandler struct {
 	paymentService *service.PaymentService
@@ -68,40 +64,4 @@ func (h *PaymentHandler) InitiatePayment(w http.ResponseWriter, r *http.Request)
 		"payment": payment,
 		"created": created,
 	})
-}
-
-func (h *PaymentHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodySize)
-	rawBody, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "failed to read webhook payload")
-		return
-	}
-
-	signature := r.Header.Get("X-Webhook-Signature")
-	if !h.paymentService.VerifyWebhookSignature(rawBody, signature) {
-		writeError(w, http.StatusUnauthorized, domain.ErrInvalidWebhookSignature.Error())
-		return
-	}
-
-	var payload domain.PaymentWebhookPayload
-	if err := decodeStrictJSONReader(bytes.NewReader(rawBody), &payload); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	result, err := h.paymentService.ProcessWebhook(r.Context(), rawBody, signature, payload)
-	if err != nil {
-		switch {
-		case errors.Is(err, domain.ErrInvalidWebhookSignature):
-			writeError(w, http.StatusUnauthorized, err.Error())
-		case errors.Is(err, domain.ErrPaymentNotFound), errors.Is(err, domain.ErrBookingNotFound):
-			writeError(w, http.StatusNotFound, err.Error())
-		default:
-			writeError(w, http.StatusBadRequest, err.Error())
-		}
-		return
-	}
-
-	writeJSON(w, http.StatusOK, result)
 }
