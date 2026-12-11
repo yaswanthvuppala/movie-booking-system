@@ -16,6 +16,7 @@ import (
 	"movie-booking-system/internal/handler"
 	"movie-booking-system/internal/lock"
 	"movie-booking-system/internal/middleware"
+	"movie-booking-system/internal/payment"
 	"movie-booking-system/internal/repository"
 	"movie-booking-system/internal/service"
 )
@@ -55,6 +56,7 @@ func main() {
 	screenRepo := repository.NewScreenRepo(pool)
 	showRepo := repository.NewShowRepo(pool)
 	bookingRepo := repository.NewBookingRepo(pool)
+	paymentRepo := repository.NewPaymentRepo(pool)
 	cityRepo := repository.NewCityRepo(pool)
 
 	var seatLockProvider domain.SeatLockProvider
@@ -62,14 +64,18 @@ func main() {
 		seatLockProvider = lock.NewRedisSeatLockProvider(rdb)
 	}
 
+	paymentGateway := payment.NewMockPaymentGateway()
+
 	partnerService := service.NewPartnerService(theatreRepo, screenRepo, showRepo)
 	bookingService := service.NewBookingService(bookingRepo, seatLockProvider, rdb)
+	paymentService := service.NewPaymentService(paymentRepo, paymentGateway, seatLockProvider, rdb, cfg.WebhookSecret)
 	showService := service.NewShowService(showRepo, rdb)
 
 	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, cityRepo)
 	partnerHandler := handler.NewPartnerHandler(partnerService)
 	browseHandler := handler.NewBrowseHandler(movieRepo, showService, cityRepo)
 	bookingHandler := handler.NewBookingHandler(bookingService)
+	paymentHandler := handler.NewPaymentHandler(paymentService)
 
 	requireAuth := middleware.RequireAuth(authService)
 	withRole := func(role domain.Role, h http.HandlerFunc) http.Handler {
@@ -125,7 +131,11 @@ func main() {
 	mux.Handle("POST /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.CreateBooking))
 	mux.Handle("GET /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.GetBookingByID))
 	mux.Handle("POST /api/v1/bookings/{id}/confirm", withRole(domain.RoleCustomer, bookingHandler.ConfirmBooking))
+	mux.Handle("POST /api/v1/bookings/{id}/payment", withRole(domain.RoleCustomer, paymentHandler.InitiatePayment))
 	mux.Handle("DELETE /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.CancelBooking))
+
+	// Payment gateway webhook route (HMAC-SHA256 authenticated)
+	mux.HandleFunc("POST /api/v1/webhooks/payment", paymentHandler.HandleWebhook)
 
 	// Partner theatre, screen, and show routes (/api/v1/partner/...)
 	mux.Handle("GET /api/v1/partner/theatres", withRole(domain.RolePartner, partnerHandler.ListTheatres))

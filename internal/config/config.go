@@ -17,8 +17,9 @@ type Config struct {
     DBPassword string
     DBName     string
     DBSSLMode  string
-    RedisAddr  string
-    JWTSecret  string
+    RedisAddr     string
+    JWTSecret     string
+    WebhookSecret string
 
     AdminName     string
     AdminEmail    string
@@ -42,9 +43,14 @@ func LoadConfig() (*Config, error) {
         DBSSLMode:     os.Getenv("DB_SSLMODE"),
         RedisAddr:     os.Getenv("REDIS_ADDR"),
         JWTSecret:     os.Getenv("JWT_SECRET"),
+        WebhookSecret: os.Getenv("WEBHOOK_SECRET"),
         AdminName:     os.Getenv("ADMIN_NAME"),
         AdminEmail:    os.Getenv("ADMIN_EMAIL"),
         AdminPassword: os.Getenv("ADMIN_PASSWORD"),
+    }
+
+    if cfg.WebhookSecret == "" {
+        cfg.WebhookSecret = "dev-webhook-secret-change-in-production"
     }
 
     if cfg.AdminName == "" {

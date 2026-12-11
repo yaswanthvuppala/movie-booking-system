@@ -196,7 +196,11 @@ func (h *AdminCatalogueHandler) CreateCity(w http.ResponseWriter, r *http.Reques
 }
 
 func decodeStrictJSON(r *http.Request, dst any) error {
-	dec := json.NewDecoder(r.Body)
+	return decodeStrictJSONReader(r.Body, dst)
+}
+
+func decodeStrictJSONReader(reader io.Reader, dst any) error {
+	dec := json.NewDecoder(reader)
 	dec.DisallowUnknownFields()
 
 	if err := dec.Decode(dst); err != nil {
