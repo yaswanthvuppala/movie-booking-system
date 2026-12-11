@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -66,11 +67,22 @@ func main() {
 		seatLockProvider = lock.NewRedisSeatLockProvider(rdb)
 	}
 
-	paymentGateway := payment.NewMockPaymentGateway()
+	var paymentGateway domain.PaymentGateway
+	webhookSecret := cfg.WebhookSecret
+	if strings.TrimSpace(cfg.RazorpayKeyID) != "" {
+		paymentGateway = payment.NewRazorpayGateway(cfg.RazorpayKeyID, cfg.RazorpayKeySecret, cfg.RazorpayWebhookSecret)
+		if strings.TrimSpace(cfg.RazorpayWebhookSecret) != "" {
+			webhookSecret = cfg.RazorpayWebhookSecret
+		}
+		log.Println("payment gateway: Razorpay")
+	} else {
+		paymentGateway = payment.NewMockPaymentGateway()
+		log.Println("payment gateway: Mock")
+	}
 
 	partnerService := service.NewPartnerService(theatreRepo, screenRepo, showRepo)
 	bookingService := service.NewBookingService(bookingRepo, seatLockProvider, rdb)
-	paymentService := service.NewPaymentService(paymentRepo, paymentGateway, seatLockProvider, rdb, cfg.WebhookSecret)
+	paymentService := service.NewPaymentService(paymentRepo, paymentGateway, seatLockProvider, rdb, webhookSecret)
 	showService := service.NewShowService(showRepo, rdb)
 
 	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, cityRepo)

@@ -24,6 +24,10 @@ type Config struct {
     AdminName     string
     AdminEmail    string
     AdminPassword string
+
+    RazorpayKeyID         string
+    RazorpayKeySecret     string
+    RazorpayWebhookSecret string
 }
 
 func LoadConfig() (*Config, error) {
@@ -44,9 +48,12 @@ func LoadConfig() (*Config, error) {
         RedisAddr:     os.Getenv("REDIS_ADDR"),
         JWTSecret:     os.Getenv("JWT_SECRET"),
         WebhookSecret: os.Getenv("WEBHOOK_SECRET"),
-        AdminName:     os.Getenv("ADMIN_NAME"),
-        AdminEmail:    os.Getenv("ADMIN_EMAIL"),
-        AdminPassword: os.Getenv("ADMIN_PASSWORD"),
+        AdminName:             os.Getenv("ADMIN_NAME"),
+        AdminEmail:            os.Getenv("ADMIN_EMAIL"),
+        AdminPassword:         os.Getenv("ADMIN_PASSWORD"),
+        RazorpayKeyID:         os.Getenv("RAZORPAY_KEY_ID"),
+        RazorpayKeySecret:     os.Getenv("RAZORPAY_KEY_SECRET"),
+        RazorpayWebhookSecret: os.Getenv("RAZORPAY_WEBHOOK_SECRET"),
     }
 
     if cfg.WebhookSecret == "" {
