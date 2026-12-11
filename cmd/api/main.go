@@ -148,8 +148,9 @@ func main() {
 	mux.Handle("POST /api/v1/bookings/{id}/payment", withRole(domain.RoleCustomer, paymentHandler.InitiatePayment))
 	mux.Handle("DELETE /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.CancelBooking))
 
-	// Payment gateway webhook route (HMAC-SHA256 authenticated)
+	// Payment gateway webhook routes (HMAC-SHA256 authenticated)
 	mux.HandleFunc("POST /api/v1/webhooks/payment", paymentHandler.HandleWebhook)
+	mux.HandleFunc("POST /api/v1/webhooks/razorpay", paymentHandler.HandleRazorpayWebhook)
 
 	// Partner theatre, screen, and show routes (/api/v1/partner/...)
 	mux.Handle("GET /api/v1/partner/theatres", withRole(domain.RolePartner, partnerHandler.ListTheatres))

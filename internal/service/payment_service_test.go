@@ -14,6 +14,7 @@ import (
 
 type stubPaymentRepo struct {
 	paymentsByKey map[string]*domain.Payment
+	lastPayload   domain.PaymentWebhookPayload
 	webhookRes    *domain.WebhookResult
 	webhookErr    error
 	markedFailed  bool
@@ -60,7 +61,8 @@ func (r *stubPaymentRepo) MarkPaymentFailed(_ context.Context, paymentID uuid.UU
 	return nil, domain.ErrPaymentNotFound
 }
 
-func (r *stubPaymentRepo) ProcessPaymentWebhook(_ context.Context, _ domain.PaymentWebhookPayload) (*domain.WebhookResult, error) {
+func (r *stubPaymentRepo) ProcessPaymentWebhook(_ context.Context, payload domain.PaymentWebhookPayload) (*domain.WebhookResult, error) {
+	r.lastPayload = payload
 	return r.webhookRes, r.webhookErr
 }
 
@@ -121,6 +123,68 @@ func TestPaymentService_GatewayFailureAndWebhookRefund(t *testing.T) {
 		}
 		if !res.RefundRequired || len(gw.RefundCalls()) != 1 {
 			t.Fatalf("expected 1 refund call, got %d", len(gw.RefundCalls()))
+		}
+		if locker.unlockCalls != 1 {
+			t.Fatalf("expected 1 Redis UnlockAll call, got %d", locker.unlockCalls)
+		}
+	})
+
+	t.Run("Razorpay payment.captured expired hold stores razorpayPaymentID and refunds it", func(t *testing.T) {
+		showID := uuid.New()
+		userID := uuid.New()
+		seatID := uuid.New()
+		p := &domain.Payment{
+			ID:             uuid.New(),
+			BookingID:      uuid.New(),
+			IdempotencyKey: "rzp-idem-1",
+			Amount:         450,
+			Status:         domain.PaymentStatusRefunded,
+			GatewayRef:     "order_Rzp123",
+		}
+		repo := &stubPaymentRepo{
+			paymentsByKey: map[string]*domain.Payment{"rzp-idem-1": p},
+			webhookRes: &domain.WebhookResult{
+				Payment:        p,
+				BookingStatus:  domain.BookingStatusFailed,
+				ShowID:         showID,
+				UserID:         userID,
+				SeatIDs:        []uuid.UUID{seatID},
+				RefundRequired: true,
+			},
+		}
+		gw := payment.NewMockPaymentGateway()
+		locker := &stubSeatLockProvider{}
+		svc := NewPaymentService(repo, gw, locker, nil, secret)
+
+		rawBody := []byte(`{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_Rzp999","order_id":"order_Rzp123","status":"captured"}}}}`)
+		sig := signWebhookPayload(secret, rawBody)
+
+		envelope := domain.RazorpayWebhookEnvelope{
+			Event: "payment.captured",
+			Payload: domain.RazorpayWebhookPayload{
+				Payment: &domain.RazorpayPaymentContainer{
+					Entity: domain.RazorpayPaymentEntity{
+						ID:      "pay_Rzp999",
+						OrderID: "order_Rzp123",
+						Status:  "captured",
+					},
+				},
+			},
+		}
+
+		res, err := svc.ProcessRazorpayWebhook(ctx, rawBody, sig, envelope)
+		if err != nil {
+			t.Fatalf("ProcessRazorpayWebhook failed: %v", err)
+		}
+		if repo.lastPayload.GatewayRef != "order_Rzp123" || repo.lastPayload.AlternateGatewayRef != "pay_Rzp999" {
+			t.Fatalf("unexpected lookup payload: %+v", repo.lastPayload)
+		}
+		if res.Payment.GatewayRef != "pay_Rzp999" {
+			t.Fatalf("expected stored GatewayRef pay_Rzp999, got %q", res.Payment.GatewayRef)
+		}
+		refunds := gw.RefundCalls()
+		if len(refunds) != 1 || refunds[0].GatewayRef != "pay_Rzp999" || refunds[0].Amount != 450 {
+			t.Fatalf("unexpected refund calls: %+v", refunds)
 		}
 		if locker.unlockCalls != 1 {
 			t.Fatalf("expected 1 Redis UnlockAll call, got %d", locker.unlockCalls)
