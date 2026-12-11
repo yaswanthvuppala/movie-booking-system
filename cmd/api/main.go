@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"movie-booking-system/internal/payment"
 	"movie-booking-system/internal/repository"
 	"movie-booking-system/internal/service"
+	"movie-booking-system/internal/worker"
 )
 
 func main() {
@@ -165,6 +167,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	notificationHandler := worker.NewNotificationHandler()
+	outboxRelay := worker.NewOutboxRelay(pool, notificationHandler, 4)
+
+	var relayWg sync.WaitGroup
+	relayWg.Add(1)
+	go func() {
+		defer relayWg.Done()
+		outboxRelay.Start(ctx)
+	}()
+
 	go func() {
 		log.Printf("server listening on :%s", cfg.AppPort)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -181,5 +193,6 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("graceful shutdown failed: %v", err)
 	}
+	relayWg.Wait()
 	log.Println("server stopped")
 }

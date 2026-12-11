@@ -20,6 +20,7 @@ const (
 	OutboxStatusDeadLetter = "DEAD_LETTER"
 
 	OutboxEventBookingConfirmed = "BookingConfirmed"
+	OutboxEventRefundRequested  = "RefundRequested"
 )
 
 var (
