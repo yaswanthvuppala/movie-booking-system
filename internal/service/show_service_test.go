@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,6 +116,57 @@ func TestShowServiceGetSeatMap_FallbackWhenRedisUnavailable(t *testing.T) {
 	}
 	if got := repo.calls.Load(); got != 1 {
 		t.Fatalf("expected 1 repo call, got %d", got)
+	}
+}
+
+type slowShowRepo struct {
+	stubShowRepo
+	delay time.Duration
+}
+
+func (r *slowShowRepo) ListSeatsByShow(ctx context.Context, showID uuid.UUID) ([]domain.ShowSeat, error) {
+	time.Sleep(r.delay)
+	return r.stubShowRepo.ListSeatsByShow(ctx, showID)
+}
+
+func TestShowServiceGetSeatMap_SingleflightCoalescesConcurrentMisses(t *testing.T) {
+	showID := uuid.New()
+	repo := &slowShowRepo{
+		stubShowRepo: stubShowRepo{seats: sampleShowSeats(showID)},
+		delay:        40 * time.Millisecond,
+	}
+	svc := NewShowService(repo, nil)
+
+	const callers = 50
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(callers)
+	errs := make(chan error, callers)
+
+	for i := 0; i < callers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			seats, err := svc.GetSeatMap(context.Background(), showID)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(seats) != 2 {
+				errs <- fmt.Errorf("expected 2 seats, got %d", len(seats))
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("unexpected GetSeatMap error: %v", err)
+	}
+	if got := repo.calls.Load(); got != 1 {
+		t.Fatalf("expected singleflight to coalesce %d concurrent misses into 1 repo call, got %d", callers, got)
 	}
 }
 

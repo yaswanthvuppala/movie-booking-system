@@ -1,4 +1,3 @@
-
 services:
   postgres:
     image: postgres:16
@@ -15,6 +14,14 @@ services:
 
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./migrations/schema.sql:/docker-entrypoint-initdb.d/00_schema.sql:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booking_user -d booking_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
 
   redis:
     image: redis:7-alpine
@@ -23,6 +30,53 @@ services:
 
     ports:
       - "6380:6379"
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: movie_api
+    restart: unless-stopped
+
+    ports:
+      - "8080:8080"
+
+    env_file:
+      - path: .env
+        required: false
+
+    environment:
+      APP_PORT: "8080"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER:-booking_user}
+      DB_PASSWORD: ${DB_PASSWORD:-booking_pass}
+      DB_NAME: ${DB_NAME:-booking_db}
+      DB_SSLMODE: ${DB_SSLMODE:-disable}
+      REDIS_ADDR: redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      RATE_LIMIT_BOOKINGS: ${RATE_LIMIT_BOOKINGS:-5}
+      RATE_LIMIT_SHOWS_SEATS: ${RATE_LIMIT_SHOWS_SEATS:-60}
+      DB_MAX_CONNS: ${DB_MAX_CONNS:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+    volumes:
+      - ./uploads:/app/uploads
+
+    sysctls:
+      net.core.somaxconn: "4096"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   postgres_data:

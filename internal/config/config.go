@@ -2,8 +2,11 @@
 package config
 
 import (
+    "errors"
     "fmt"
     "os"
+    "strconv"
+    "strings"
 
     "github.com/joho/godotenv"
 )
@@ -28,12 +31,17 @@ type Config struct {
     RazorpayKeyID         string
     RazorpayKeySecret     string
     RazorpayWebhookSecret string
+
+    RateLimitBookings   int
+    RateLimitShowsSeats int
+    DBMaxConns          int
+    LogLevel            string
 }
 
 func LoadConfig() (*Config, error) {
 
-    // Load environment variables from .env
-    if err := godotenv.Load(); err != nil {
+    // Load environment variables from .env when present; ignore missing file in containers.
+    if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
         return nil, fmt.Errorf("error loading .env: %w", err)
     }
 
@@ -54,6 +62,13 @@ func LoadConfig() (*Config, error) {
         RazorpayKeyID:         os.Getenv("RAZORPAY_KEY_ID"),
         RazorpayKeySecret:     os.Getenv("RAZORPAY_KEY_SECRET"),
         RazorpayWebhookSecret: os.Getenv("RAZORPAY_WEBHOOK_SECRET"),
+        RateLimitBookings:     parsePositiveIntEnv("RATE_LIMIT_BOOKINGS", 5),
+        RateLimitShowsSeats:   parsePositiveIntEnv("RATE_LIMIT_SHOWS_SEATS", 60),
+        DBMaxConns:            parsePositiveIntEnv("DB_MAX_CONNS", 10),
+        LogLevel:              strings.ToUpper(strings.TrimSpace(os.Getenv("LOG_LEVEL"))),
+    }
+    if cfg.LogLevel == "" {
+        cfg.LogLevel = "INFO"
     }
 
     if cfg.WebhookSecret == "" {
@@ -83,4 +98,16 @@ func LoadConfig() (*Config, error) {
     }
 
     return cfg, nil
+}
+
+func parsePositiveIntEnv(key string, fallback int) int {
+    raw := os.Getenv(key)
+    if raw == "" {
+        return fallback
+    }
+    v, err := strconv.Atoi(raw)
+    if err != nil || v <= 0 {
+        return fallback
+    }
+    return v
 }

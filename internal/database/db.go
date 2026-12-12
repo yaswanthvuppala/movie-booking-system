@@ -42,7 +42,11 @@ func ConnectDB(cfg *config.Config) (*pgxpool.Pool, error) {
     }
 
     // Configure connection pool
-    poolConfig.MaxConns = 10
+    maxConns := int32(10)
+    if cfg.DBMaxConns > 0 {
+        maxConns = int32(cfg.DBMaxConns)
+    }
+    poolConfig.MaxConns = maxConns
     poolConfig.MinConns = 2
     poolConfig.MaxConnLifetime = time.Hour
     poolConfig.MaxConnIdleTime = 30 * time.Minute

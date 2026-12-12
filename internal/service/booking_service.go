@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -51,12 +51,12 @@ func (s *BookingService) HoldSeats(ctx context.Context, userID, showID uuid.UUID
 	if s.lockProvider != nil {
 		acquired, err := s.lockProvider.LockAll(ctx, showID, seatIDs, userID, seatHoldTTL)
 		if err != nil {
-			log.Printf("warning: redis LockAll failed for show %s: %v; falling back to PostgreSQL", showID, err)
+			slog.Warn("redis LockAll failed; falling back to PostgreSQL", "show_id", showID, "error", err)
 		} else if !acquired {
-			log.Printf("lock CONTENTION show=%s user=%s seats=%d (rejected before DB)", showID, userID, len(seatIDs))
+			slog.Info("lock contention; rejected before DB", "show_id", showID, "user_id", userID, "seats", len(seatIDs))
 			return nil, domain.ErrSeatsUnavailable
 		} else {
-			log.Printf("lock ACQUIRED show=%s user=%s seats=%d (ttl=%s)", showID, userID, len(seatIDs), seatHoldTTL)
+			slog.Info("lock acquired", "show_id", showID, "user_id", userID, "seats", len(seatIDs), "ttl", seatHoldTTL)
 			lockAcquired = true
 		}
 	}
@@ -132,10 +132,10 @@ func (s *BookingService) releaseSeatLocks(ctx context.Context, showID uuid.UUID,
 		return
 	}
 	if err := s.lockProvider.UnlockAll(ctx, showID, seatIDs, userID); err != nil {
-		log.Printf("warning: redis UnlockAll failed for show %s: %v", showID, err)
+		slog.Warn("redis UnlockAll failed", "show_id", showID, "error", err)
 		return
 	}
-	log.Printf("lock RELEASED show=%s user=%s seats=%d", showID, userID, len(seatIDs))
+	slog.Info("lock released", "show_id", showID, "user_id", userID, "seats", len(seatIDs))
 }
 
 func (s *BookingService) invalidateSeatMapCache(ctx context.Context, showID uuid.UUID) {
@@ -144,8 +144,8 @@ func (s *BookingService) invalidateSeatMapCache(ctx context.Context, showID uuid
 	}
 	cacheKey := seatMapCacheKey(showID)
 	if err := s.rdb.Del(ctx, cacheKey).Err(); err != nil {
-		log.Printf("warning: redis DEL failed for key %s: %v", cacheKey, err)
+		slog.Warn("redis DEL failed for seatmap", "key", cacheKey, "error", err)
 		return
 	}
-	log.Printf("cache INVALIDATED %s", cacheKey)
+	slog.Info("cache invalidated", "key", cacheKey)
 }

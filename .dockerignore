@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.env.*
+frontend/
+uploads/
+loadtest/
+scripts/
+migrations/
+docs/
+tests/
+*.exe
+*.md
+checkout.html
+docker-compose.yaml
+Dockerfile
+Makefile

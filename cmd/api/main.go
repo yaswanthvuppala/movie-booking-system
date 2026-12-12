@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}
+	initLogger(cfg.LogLevel)
 
 	pool, err := database.ConnectDB(cfg)
 	if err != nil {
@@ -95,6 +98,8 @@ func main() {
 	withRole := func(role domain.Role, h http.HandlerFunc) http.Handler {
 		return requireAuth(middleware.RequireRoles(role)(h))
 	}
+	bookingsRateLimit := middleware.RateLimit(rdb, "bookings", cfg.RateLimitBookings, time.Minute)
+	seatsRateLimit := middleware.RateLimit(rdb, "shows_seats", cfg.RateLimitShowsSeats, time.Minute)
 
 	mux := http.NewServeMux()
 
@@ -134,7 +139,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/cities", browseHandler.ListCities)
 	mux.HandleFunc("GET /api/v1/movies", browseHandler.ListMovies)
 	mux.HandleFunc("GET /api/v1/movies/{id}/shows", browseHandler.ListMovieShows)
-	mux.HandleFunc("GET /api/v1/shows/{id}/seats", browseHandler.ListShowSeats)
+	mux.Handle("GET /api/v1/shows/{id}/seats", seatsRateLimit(http.HandlerFunc(browseHandler.ListShowSeats)))
 
 	// Authenticated profile routes (all roles)
 	mux.Handle("GET /api/v1/profile", requireAuth(http.HandlerFunc(authHandler.GetProfile)))
@@ -142,7 +147,7 @@ func main() {
 
 	// Customer booking routes (/api/v1/...)
 	mux.Handle("GET /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.ListBookings))
-	mux.Handle("POST /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.CreateBooking))
+	mux.Handle("POST /api/v1/bookings", requireAuth(middleware.RequireRoles(domain.RoleCustomer)(bookingsRateLimit(http.HandlerFunc(bookingHandler.CreateBooking)))))
 	mux.Handle("GET /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.GetBookingByID))
 	mux.Handle("POST /api/v1/bookings/{id}/confirm", withRole(domain.RoleCustomer, bookingHandler.ConfirmBooking))
 	mux.Handle("POST /api/v1/bookings/{id}/payment", withRole(domain.RoleCustomer, paymentHandler.InitiatePayment))
@@ -210,4 +215,19 @@ func main() {
 	relayWg.Wait()
 	paymentService.WaitPendingRefunds()
 	log.Println("server stopped")
+}
+
+func initLogger(levelStr string) {
+	var lvl slog.Level
+	switch strings.ToUpper(strings.TrimSpace(levelStr)) {
+	case "DEBUG":
+		lvl = slog.LevelDebug
+	case "WARN", "WARNING":
+		lvl = slog.LevelWarn
+	case "ERROR":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})))
 }

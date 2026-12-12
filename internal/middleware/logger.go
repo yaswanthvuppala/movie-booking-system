@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -35,6 +35,11 @@ func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
 // RequestLogger logs each incoming HTTP request's method, URI, status code, and duration.
 func RequestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !slog.Default().Enabled(r.Context(), slog.LevelInfo) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		start := time.Now()
 		wrapped := &statusResponseWriter{
 			ResponseWriter: w,
@@ -43,6 +48,11 @@ func RequestLogger(next http.Handler) http.Handler {
 
 		next.ServeHTTP(wrapped, r)
 
-		log.Printf("HTTP %s %s -> %d (%s)", r.Method, r.URL.RequestURI(), wrapped.statusCode, time.Since(start).Round(time.Microsecond))
+		slog.Info("http request",
+			"method", r.Method,
+			"uri", r.URL.RequestURI(),
+			"status", wrapped.statusCode,
+			"duration", time.Since(start).Round(time.Microsecond),
+		)
 	})
 }
