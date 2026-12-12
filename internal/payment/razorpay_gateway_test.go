@@ -256,3 +256,38 @@ func TestRazorpayGateway_VerifyWebhookSignature(t *testing.T) {
 		t.Fatal("expected empty webhook secret to fail verification")
 	}
 }
+
+func TestRazorpayGateway_VerifyCheckoutSignature(t *testing.T) {
+	const keySecret = "rzp_test_key_secret"
+	gw := NewRazorpayGateway("rzp_test_key", keySecret, "")
+
+	const orderID = "order_Test123"
+	const paymentID = "pay_Test456"
+	mac := hmac.New(sha256.New, []byte(keySecret))
+	mac.Write([]byte(orderID + "|" + paymentID))
+	validSig := hex.EncodeToString(mac.Sum(nil))
+
+	if !gw.VerifyCheckoutSignature(orderID, paymentID, validSig) {
+		t.Fatal("expected valid checkout signature to verify")
+	}
+	if !gw.VerifyCheckoutSignature(" "+orderID+" ", paymentID, strings.ToUpper(validSig)) {
+		t.Fatal("expected uppercase/trimmed checkout signature to verify")
+	}
+	if gw.VerifyCheckoutSignature("order_Tampered", paymentID, validSig) {
+		t.Fatal("expected tampered orderID to fail verification")
+	}
+	if gw.VerifyCheckoutSignature(orderID, "pay_Tampered", validSig) {
+		t.Fatal("expected tampered paymentID to fail verification")
+	}
+	if gw.VerifyCheckoutSignature(orderID, paymentID, "deadbeef") {
+		t.Fatal("expected invalid signature to fail verification")
+	}
+	if gw.VerifyCheckoutSignature("", paymentID, validSig) || gw.VerifyCheckoutSignature(orderID, "", validSig) || gw.VerifyCheckoutSignature(orderID, paymentID, "") {
+		t.Fatal("expected empty fields to fail verification")
+	}
+
+	noSecretGw := NewRazorpayGateway("rzp_test_key", "", "")
+	if noSecretGw.VerifyCheckoutSignature(orderID, paymentID, validSig) {
+		t.Fatal("expected empty key secret to fail verification")
+	}
+}

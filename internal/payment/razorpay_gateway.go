@@ -191,6 +191,23 @@ func (g *RazorpayGateway) VerifyWebhookSignature(rawBody []byte, signature strin
 	return hmac.Equal([]byte(expected), []byte(sig))
 }
 
+// VerifyCheckoutSignature validates Razorpay Standard Checkout's callback signature:
+// HMAC-SHA256(orderID + "|" + paymentID, RAZORPAY_KEY_SECRET).
+func (g *RazorpayGateway) VerifyCheckoutSignature(orderID, paymentID, signature string) bool {
+	orderID = strings.TrimSpace(orderID)
+	paymentID = strings.TrimSpace(paymentID)
+	sig := strings.ToLower(strings.TrimSpace(signature))
+	if g.keySecret == "" || orderID == "" || paymentID == "" || sig == "" {
+		return false
+	}
+
+	mac := hmac.New(sha256.New, []byte(g.keySecret))
+	mac.Write([]byte(orderID + "|" + paymentID))
+	expected := hex.EncodeToString(mac.Sum(nil))
+
+	return hmac.Equal([]byte(expected), []byte(sig))
+}
+
 func (g *RazorpayGateway) doJSONRequest(
 	ctx context.Context,
 	method, endpoint string,

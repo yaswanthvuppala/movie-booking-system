@@ -169,6 +169,74 @@ func TestPaymentHandler_IdempotencyAndHMAC(t *testing.T) {
 	}
 }
 
+func TestPaymentHandler_VerifyPaymentCallback(t *testing.T) {
+	const keySecret = "rzp_handler_key_secret"
+	repo := newFakePaymentRepo()
+	gw := payment.NewRazorpayGateway("rzp_test_key", keySecret, "")
+	svc := service.NewPaymentService(repo, gw, nil, nil, "")
+	h := NewPaymentHandler(svc)
+
+	authSvc := service.NewAuthService(nil, "test-jwt-secret")
+	userID := uuid.New()
+	token := mustSignTestToken(t, authSvc, userID, domain.RoleCustomer)
+
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/v1/payments/verify", middleware.RequireAuth(authSvc)(middleware.RequireRoles(domain.RoleCustomer)(http.HandlerFunc(h.VerifyPaymentCallback))))
+
+	const orderID = "order_Verify123"
+	const paymentID = "pay_Verify456"
+	validSig := signBody(keySecret, []byte(orderID+"|"+paymentID))
+
+	// 1. Valid callback signature returns 200 OK.
+	goodBody, _ := json.Marshal(domain.CheckoutVerifyRequest{
+		RazorpayOrderID:   orderID,
+		RazorpayPaymentID: paymentID,
+		RazorpaySignature: validSig,
+	})
+	reqGood := httptest.NewRequest(http.MethodPost, "/api/v1/payments/verify", bytes.NewReader(goodBody))
+	reqGood.Header.Set("Authorization", "Bearer "+token)
+	reqGood.Header.Set("Content-Type", "application/json")
+	recGood := httptest.NewRecorder()
+	mux.ServeHTTP(recGood, reqGood)
+	if recGood.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for valid checkout signature, got %d: %s", recGood.Code, recGood.Body.String())
+	}
+
+	var resp domain.CheckoutVerifyResponse
+	if err := json.Unmarshal(recGood.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal verify response: %v", err)
+	}
+	if !resp.Verified || resp.OrderID != orderID || resp.PaymentID != paymentID {
+		t.Fatalf("unexpected verify response: %+v", resp)
+	}
+
+	// 2. Invalid signature returns 401 Unauthorized.
+	badBody, _ := json.Marshal(domain.CheckoutVerifyRequest{
+		RazorpayOrderID:   orderID,
+		RazorpayPaymentID: paymentID,
+		RazorpaySignature: "tampered_signature",
+	})
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/v1/payments/verify", bytes.NewReader(badBody))
+	reqBad.Header.Set("Authorization", "Bearer "+token)
+	reqBad.Header.Set("Content-Type", "application/json")
+	recBad := httptest.NewRecorder()
+	mux.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 Unauthorized for invalid signature, got %d: %s", recBad.Code, recBad.Body.String())
+	}
+
+	// 3. Missing required fields returns 400 Bad Request.
+	missingBody := []byte(`{"razorpay_order_id":"order_1"}`)
+	reqMissing := httptest.NewRequest(http.MethodPost, "/api/v1/payments/verify", bytes.NewReader(missingBody))
+	reqMissing.Header.Set("Authorization", "Bearer "+token)
+	reqMissing.Header.Set("Content-Type", "application/json")
+	recMissing := httptest.NewRecorder()
+	mux.ServeHTTP(recMissing, reqMissing)
+	if recMissing.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for missing fields, got %d: %s", recMissing.Code, recMissing.Body.String())
+	}
+}
+
 func mustSignTestToken(t *testing.T, _ *service.AuthService, userID uuid.UUID, role domain.Role) string {
 	t.Helper()
 	// Use AuthService.Register/Login via a tiny in-memory repo to generate a valid JWT.

@@ -94,6 +94,43 @@ type webhookSignatureVerifier interface {
 	VerifyWebhookSignature(rawBody []byte, signature string) bool
 }
 
+type checkoutSignatureVerifier interface {
+	VerifyCheckoutSignature(orderID, paymentID, signature string) bool
+}
+
+// VerifyCheckoutCallback validates Razorpay Standard Checkout's browser callback signature
+// without mutating booking or seat state (webhooks remain the authoritative source of truth).
+func (s *PaymentService) VerifyCheckoutCallback(
+	ctx context.Context,
+	req domain.CheckoutVerifyRequest,
+) (*domain.CheckoutVerifyResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	orderID := strings.TrimSpace(req.RazorpayOrderID)
+	paymentID := strings.TrimSpace(req.RazorpayPaymentID)
+	sig := strings.TrimSpace(req.RazorpaySignature)
+	if orderID == "" || paymentID == "" || sig == "" {
+		return nil, errors.New("razorpay_order_id, razorpay_payment_id, and razorpay_signature are required")
+	}
+
+	verifier, ok := s.gateway.(checkoutSignatureVerifier)
+	if !ok {
+		return nil, errors.New("active payment gateway does not support checkout signature verification")
+	}
+	if !verifier.VerifyCheckoutSignature(orderID, paymentID, sig) {
+		return nil, domain.ErrInvalidCheckoutSignature
+	}
+
+	return &domain.CheckoutVerifyResponse{
+		Verified:  true,
+		OrderID:   orderID,
+		PaymentID: paymentID,
+		Status:    "SIGNATURE_VERIFIED_AWAITING_WEBHOOK",
+	}, nil
+}
+
 // VerifyWebhookSignature validates webhook HMAC-SHA256 signatures in constant time.
 func (s *PaymentService) VerifyWebhookSignature(rawBody []byte, signatureHeader string) bool {
 	if len(s.webhookSecret) == 0 {

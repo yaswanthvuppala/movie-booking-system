@@ -77,6 +77,20 @@ export const confirmBooking = (bookingId) =>
     method: 'POST',
   });
 
+export const initiatePayment = (bookingId, idempotencyKey) =>
+  request(`/api/v1/bookings/${bookingId}/payment`, {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey,
+    },
+  });
+
+export const verifyRazorpayPayment = (payload) =>
+  request('/api/v1/payments/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
 export const cancelBooking = (bookingId) =>
   request(`/api/v1/bookings/${bookingId}`, {
     method: 'DELETE',

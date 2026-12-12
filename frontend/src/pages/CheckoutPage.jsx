@@ -1,21 +1,81 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { cancelBooking, confirmBooking, getBookingById } from '../api/client';
+import {
+  cancelBooking,
+  confirmBooking,
+  getBookingById,
+  initiatePayment,
+  verifyRazorpayPayment,
+} from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import MoviePoster from '../components/MoviePoster';
 import StatusBadge from '../components/StatusBadge';
 import GlassCard from '../components/ui/GlassCard';
 import Button from '../components/ui/Button';
 import Alert from '../components/ui/Alert';
 
+function getOrCreateIdempotencyKey(bookingId) {
+  const storageKey = `cinebook_idem_${bookingId}`;
+  try {
+    const existing = sessionStorage.getItem(storageKey);
+    if (existing) return existing;
+    const compactId = bookingId.replace(/-/g, '').slice(0, 20);
+    const key = `bk-${compactId}-${Date.now().toString(36)}`;
+    sessionStorage.setItem(storageKey, key);
+    return key;
+  } catch (_) {
+    return `bk-${bookingId.replace(/-/g, '').slice(0, 20)}-${Date.now().toString(36)}`;
+  }
+}
+
+function clearIdempotencyKey(bookingId) {
+  try {
+    sessionStorage.removeItem(`cinebook_idem_${bookingId}`);
+  } catch (_) {}
+}
+
+function ensureRazorpayLoaded() {
+  if (typeof window !== 'undefined' && typeof window.Razorpay === 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src*="checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Failed to load Razorpay Checkout SDK.')), {
+        once: true,
+      });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Failed to load Razorpay Checkout SDK.'));
+    document.body.appendChild(script);
+  });
+}
+
 export default function CheckoutPage() {
   const { id: bookingId } = useParams();
   const location = useLocation();
+  const { user } = useAuth();
+  const mountedRef = useRef(true);
 
   const [booking, setBooking] = useState(location.state?.booking || null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [loading, setLoading] = useState(!location.state?.booking);
   const [actionLoading, setActionLoading] = useState(false);
+  const [paymentStage, setPaymentStage] = useState('idle'); // idle | opening | verifying | awaiting_webhook
+  const [statusNote, setStatusNote] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -36,6 +96,13 @@ export default function CheckoutPage() {
   }, [bookingId]);
 
   useEffect(() => {
+    if (booking && booking.status !== 'PENDING') {
+      clearIdempotencyKey(bookingId);
+      setPaymentStage('idle');
+    }
+  }, [booking, bookingId]);
+
+  useEffect(() => {
     if (!booking || booking.status !== 'PENDING' || !booking.expires_at) {
       setSecondsLeft(0);
       return undefined;
@@ -51,29 +118,150 @@ export default function CheckoutPage() {
     return () => clearInterval(timer);
   }, [booking]);
 
-  async function handleConfirm() {
+  async function pollForWebhookConfirmation(paymentId) {
+    const maxAttempts = 15;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (!mountedRef.current) return;
+      try {
+        const latest = await getBookingById(bookingId);
+        if (!mountedRef.current) return;
+        setBooking(latest);
+        if (latest.status !== 'PENDING') {
+          setPaymentStage('idle');
+          setActionLoading(false);
+          setStatusNote('');
+          clearIdempotencyKey(bookingId);
+          return;
+        }
+      } catch (_) {}
+
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+
+    if (mountedRef.current) {
+      setPaymentStage('awaiting_webhook');
+      setActionLoading(false);
+      setStatusNote(
+        `Payment signature verified (${paymentId}). Waiting for Razorpay webhook confirmation — click Refresh Status shortly.`
+      );
+    }
+  }
+
+  async function handleRefreshStatus() {
     setError('');
     setActionLoading(true);
     try {
-      const updated = await confirmBooking(bookingId);
-      setBooking(updated);
+      const latest = await getBookingById(bookingId);
+      setBooking(latest);
+      if (latest.status !== 'PENDING') {
+        setPaymentStage('idle');
+        setStatusNote('');
+      }
     } catch (err) {
       setError(err.message);
-      try {
-        const latest = await getBookingById(bookingId);
-        setBooking(latest);
-      } catch (_) {}
     } finally {
       setActionLoading(false);
     }
   }
 
+  async function handleConfirm() {
+    setError('');
+    setStatusNote('');
+    setActionLoading(true);
+    setPaymentStage('opening');
+
+    try {
+      const idemKey = getOrCreateIdempotencyKey(bookingId);
+      const initRes = await initiatePayment(bookingId, idemKey);
+      const gatewayRef = initRes?.payment?.gateway_ref || '';
+
+      // If backend is configured with MockPaymentGateway (non-Razorpay gateway_ref), confirm directly.
+      if (!gatewayRef.startsWith('order_')) {
+        const updated = await confirmBooking(bookingId);
+        if (mountedRef.current) {
+          setBooking(updated);
+          setPaymentStage('idle');
+          setActionLoading(false);
+        }
+        return;
+      }
+
+      const razorpayKeyId = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim();
+      if (!razorpayKeyId) {
+        throw new Error('Razorpay Key ID is missing. Set VITE_RAZORPAY_KEY_ID in frontend/.env.');
+      }
+
+      await ensureRazorpayLoaded();
+      if (typeof window.Razorpay !== 'function') {
+        throw new Error('Razorpay Checkout SDK did not initialize.');
+      }
+
+      const movieName = booking.movie_title || location.state?.movie?.title || 'CineBook Ticket Reservation';
+      const rzp = new window.Razorpay({
+        key: razorpayKeyId,
+        order_id: gatewayRef,
+        name: 'CineBook',
+        description: movieName,
+        prefill: user ? { name: user.name, email: user.email } : undefined,
+        theme: { color: '#8B5CF6' },
+        handler: async (rzpResponse) => {
+          if (!mountedRef.current) return;
+          setPaymentStage('verifying');
+          setStatusNote('Payment received! Verifying signature and confirming your seats...');
+          try {
+            await verifyRazorpayPayment({
+              razorpay_order_id: rzpResponse.razorpay_order_id,
+              razorpay_payment_id: rzpResponse.razorpay_payment_id,
+              razorpay_signature: rzpResponse.razorpay_signature,
+            });
+            await pollForWebhookConfirmation(rzpResponse.razorpay_payment_id);
+          } catch (verifyErr) {
+            if (mountedRef.current) {
+              setError(verifyErr.message);
+              setPaymentStage('idle');
+              setActionLoading(false);
+            }
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            if (!mountedRef.current) return;
+            setActionLoading(false);
+            setPaymentStage('idle');
+            setStatusNote('Payment window closed. Your seats remain held until the timer expires.');
+          },
+        },
+      });
+
+      rzp.on('payment.failed', (failureResp) => {
+        if (!mountedRef.current) return;
+        setActionLoading(false);
+        setPaymentStage('idle');
+        setError(failureResp?.error?.description || 'Payment failed in Razorpay. You can retry before the hold expires.');
+      });
+
+      rzp.open();
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err.message);
+        setPaymentStage('idle');
+        setActionLoading(false);
+      }
+      try {
+        const latest = await getBookingById(bookingId);
+        if (mountedRef.current) setBooking(latest);
+      } catch (_) {}
+    }
+  }
+
   async function handleCancel() {
     setError('');
+    setStatusNote('');
     setActionLoading(true);
     try {
       const updated = await cancelBooking(bookingId);
       setBooking(updated);
+      clearIdempotencyKey(bookingId);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -164,7 +352,7 @@ export default function CheckoutPage() {
                 Seats held for 5 minutes
               </span>
               <span className="font-body text-body-sm text-on-surface-variant">
-                Confirm before {new Date(booking.expires_at).toLocaleTimeString([], { timeStyle: 'short' })} to keep your seats.
+                Complete payment before {new Date(booking.expires_at).toLocaleTimeString([], { timeStyle: 'short' })} to keep your seats.
               </span>
             </div>
           </div>
@@ -210,6 +398,7 @@ export default function CheckoutPage() {
         </GlassCard>
       )}
 
+      {statusNote && <Alert type="info">{statusNote}</Alert>}
       {error && <Alert type="error">{error}</Alert>}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -301,7 +490,21 @@ export default function CheckoutPage() {
           </dl>
 
           <div className="flex flex-col gap-2.5 pt-2">
-            {isPending && (
+            {isPending && paymentStage === 'awaiting_webhook' && (
+              <Button
+                size="lg"
+                variant="secondary"
+                loading={actionLoading}
+                disabled={actionLoading}
+                onClick={handleRefreshStatus}
+                className="w-full"
+              >
+                <span className="material-symbols-outlined text-[19px]" aria-hidden="true">refresh</span>
+                <span>Refresh Booking Status</span>
+              </Button>
+            )}
+
+            {isPending && paymentStage !== 'awaiting_webhook' && (
               <Button
                 size="lg"
                 loading={actionLoading}
@@ -309,7 +512,14 @@ export default function CheckoutPage() {
                 onClick={handleConfirm}
                 className="w-full"
               >
-                {actionLoading ? 'Processing...' : 'Confirm Booking'}
+                <span className="material-symbols-outlined text-[19px]" aria-hidden="true">lock</span>
+                <span>
+                  {paymentStage === 'opening'
+                    ? 'Opening Razorpay...'
+                    : paymentStage === 'verifying'
+                    ? 'Confirming Booking...'
+                    : 'Pay & Confirm Booking'}
+                </span>
               </Button>
             )}
 

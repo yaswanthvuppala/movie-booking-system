@@ -290,3 +290,48 @@ func (g *flakyRefundGateway) Refund(_ context.Context, req domain.RefundRequest)
 	}
 	return &domain.RefundResponse{RefundRef: "rfnd_ok", Status: domain.PaymentStatusRefunded}, nil
 }
+
+func TestPaymentService_VerifyCheckoutCallback(t *testing.T) {
+	ctx := context.Background()
+	const keySecret = "rzp_svc_key_secret"
+	gw := payment.NewRazorpayGateway("rzp_test_key", keySecret, "")
+	svc := NewPaymentService(nil, gw, nil, nil, "")
+
+	const orderID = "order_Cb123"
+	const paymentID = "pay_Cb456"
+	validSig := signWebhookPayload(keySecret, []byte(orderID+"|"+paymentID))
+
+	resp, err := svc.VerifyCheckoutCallback(ctx, domain.CheckoutVerifyRequest{
+		RazorpayOrderID:   orderID,
+		RazorpayPaymentID: paymentID,
+		RazorpaySignature: validSig,
+	})
+	if err != nil {
+		t.Fatalf("expected valid callback verification, got error: %v", err)
+	}
+	if !resp.Verified || resp.OrderID != orderID || resp.PaymentID != paymentID {
+		t.Fatalf("unexpected verify response: %+v", resp)
+	}
+
+	_, err = svc.VerifyCheckoutCallback(ctx, domain.CheckoutVerifyRequest{
+		RazorpayOrderID:   orderID,
+		RazorpayPaymentID: paymentID,
+		RazorpaySignature: "invalid-signature",
+	})
+	if !errors.Is(err, domain.ErrInvalidCheckoutSignature) {
+		t.Fatalf("expected ErrInvalidCheckoutSignature, got %v", err)
+	}
+
+	if _, err := svc.VerifyCheckoutCallback(ctx, domain.CheckoutVerifyRequest{RazorpayOrderID: orderID}); err == nil {
+		t.Fatal("expected validation error for missing fields")
+	}
+
+	mockSvc := NewPaymentService(nil, payment.NewMockPaymentGateway(), nil, nil, "")
+	if _, err := mockSvc.VerifyCheckoutCallback(ctx, domain.CheckoutVerifyRequest{
+		RazorpayOrderID:   orderID,
+		RazorpayPaymentID: paymentID,
+		RazorpaySignature: validSig,
+	}); err == nil {
+		t.Fatal("expected error when active gateway does not support checkout signature verification")
+	}
+}

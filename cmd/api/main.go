@@ -146,6 +146,7 @@ func main() {
 	mux.Handle("GET /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.GetBookingByID))
 	mux.Handle("POST /api/v1/bookings/{id}/confirm", withRole(domain.RoleCustomer, bookingHandler.ConfirmBooking))
 	mux.Handle("POST /api/v1/bookings/{id}/payment", withRole(domain.RoleCustomer, paymentHandler.InitiatePayment))
+	mux.Handle("POST /api/v1/payments/verify", withRole(domain.RoleCustomer, paymentHandler.VerifyPaymentCallback))
 	mux.Handle("DELETE /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.CancelBooking))
 
 	// Payment gateway webhook routes (HMAC-SHA256 authenticated)
