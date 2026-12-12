@@ -256,12 +256,16 @@ func (r *BookingRepo) CancelBooking(ctx context.Context, userID, bookingID uuid.
 	defer tx.Rollback(ctx)
 
 	const lockBookingQuery = `
-		SELECT user_id, show_id, status, total_amount::float8, created_at
-		FROM bookings
-		WHERE id = $1
-		FOR UPDATE`
+		SELECT b.user_id, b.show_id, b.status, b.total_amount::float8, b.created_at,
+		       (s.start_time <= now()) AS show_started,
+		       (s.end_time <= now()) AS show_completed
+		FROM bookings b
+		JOIN shows s ON s.id = b.show_id
+		WHERE b.id = $1
+		FOR UPDATE OF b`
 
 	var booking domain.Booking
+	var showStarted, showCompleted bool
 	booking.ID = bookingID
 
 	err = tx.QueryRow(ctx, lockBookingQuery, bookingID).Scan(
@@ -270,6 +274,8 @@ func (r *BookingRepo) CancelBooking(ctx context.Context, userID, bookingID uuid.
 		&booking.Status,
 		&booking.TotalAmount,
 		&booking.CreatedAt,
+		&showStarted,
+		&showCompleted,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -283,6 +289,12 @@ func (r *BookingRepo) CancelBooking(ctx context.Context, userID, bookingID uuid.
 	}
 	if booking.Status != domain.BookingStatusPending && booking.Status != domain.BookingStatusConfirmed {
 		return nil, domain.ErrBookingInvalidState
+	}
+	if showCompleted {
+		return nil, domain.ErrBookingShowCompleted
+	}
+	if showStarted {
+		return nil, domain.ErrBookingShowStarted
 	}
 
 	seatIDs, seatStrings, err := getBookingSeats(ctx, tx, bookingID)

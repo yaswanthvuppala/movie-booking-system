@@ -21,8 +21,10 @@ var (
 	ErrEmptySeatSelection = errors.New("at least one seat_id is required")
 	ErrBookingNotFound    = errors.New("booking not found")
 	ErrBookingForbidden   = errors.New("you do not have permission to access this booking")
-	ErrBookingExpired     = errors.New("booking hold has expired")
-	ErrBookingInvalidState = errors.New("booking cannot be modified in its current status")
+	ErrBookingExpired       = errors.New("booking hold has expired")
+	ErrBookingInvalidState  = errors.New("booking cannot be modified in its current status")
+	ErrBookingShowStarted   = errors.New("cannot cancel booking after show has started")
+	ErrBookingShowCompleted = errors.New("cannot cancel booking for a completed show")
 )
 
 type BookingSeatDetail struct {

@@ -8,14 +8,20 @@ import Button from '../components/ui/Button';
 import Alert from '../components/ui/Alert';
 import Modal from '../components/ui/Modal';
 
+function getShowTimeState(b) {
+  const now = Date.now();
+  const endMs = b?.show_end_time ? new Date(b.show_end_time).getTime() : NaN;
+  const startMs = b?.show_start_time ? new Date(b.show_start_time).getTime() : NaN;
+  if (!Number.isNaN(endMs) && endMs <= now) return 'completed';
+  if (!Number.isNaN(startMs) && startMs <= now) return 'started';
+  return 'upcoming';
+}
+
 function isUpcomingBooking(b) {
   if (b.status === 'EXPIRED' || b.status === 'CANCELLED' || b.status === 'FAILED') {
     return false;
   }
-  if (b.show_start_time) {
-    return new Date(b.show_start_time).getTime() >= Date.now();
-  }
-  return b.status === 'PENDING' || b.status === 'CONFIRMED';
+  return getShowTimeState(b) === 'upcoming';
 }
 
 export default function MyBookingsPage() {
@@ -52,6 +58,11 @@ export default function MyBookingsPage() {
 
   async function confirmCancel() {
     if (!cancelTarget) return;
+    if (getShowTimeState(cancelTarget) !== 'upcoming') {
+      setError('Cannot cancel a booking after the show has started or completed.');
+      setCancelTarget(null);
+      return;
+    }
     setError('');
     setCancelling(true);
     try {
@@ -148,7 +159,8 @@ export default function MyBookingsPage() {
       ) : (
         <div className="flex flex-col gap-4">
           {visibleBookings.map((b) => {
-            const canCancel = b.status === 'PENDING' || b.status === 'CONFIRMED';
+            const showTimeState = getShowTimeState(b);
+            const canCancel = (b.status === 'PENDING' || b.status === 'CONFIRMED') && showTimeState === 'upcoming';
             return (
               <GlassCard
                 key={b.id}
@@ -206,7 +218,7 @@ export default function MyBookingsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  {canCancel && (
+                  {canCancel ? (
                     <Button
                       variant="danger"
                       size="sm"
@@ -214,7 +226,11 @@ export default function MyBookingsPage() {
                     >
                       Cancel
                     </Button>
-                  )}
+                  ) : (b.status === 'PENDING' || b.status === 'CONFIRMED') && showTimeState !== 'upcoming' ? (
+                    <span className="rounded-full bg-white/[0.05] border border-white/10 px-3 py-1 font-label text-label-sm text-on-surface-variant">
+                      {showTimeState === 'completed' ? 'Show Completed' : 'Show Started'}
+                    </span>
+                  ) : null}
                   <Button as={Link} to={`/bookings/${b.id}`} variant="secondary" size="sm">
                     {b.status === 'PENDING' ? 'Complete Checkout' : 'View Details'}
                   </Button>

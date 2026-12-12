@@ -255,6 +255,14 @@ export default function CheckoutPage() {
   }
 
   async function handleCancel() {
+    if (showTimeState !== 'upcoming') {
+      setError(
+        showTimeState === 'completed'
+          ? 'Cannot cancel booking for a completed show.'
+          : 'Cannot cancel booking after show has started.'
+      );
+      return;
+    }
     setError('');
     setStatusNote('');
     setActionLoading(true);
@@ -307,6 +315,16 @@ export default function CheckoutPage() {
     ? `${location.state.show.theatre_name}, ${location.state.show.city} · ${location.state.show.screen_name}`
     : '';
   const showStart = booking.show_start_time || location.state?.show?.start_time;
+  const showEnd = booking.show_end_time || location.state?.show?.end_time;
+  const showTimeState = (() => {
+    const now = Date.now();
+    const endMs = showEnd ? new Date(showEnd).getTime() : NaN;
+    const startMs = showStart ? new Date(showStart).getTime() : NaN;
+    if (!Number.isNaN(endMs) && endMs <= now) return 'completed';
+    if (!Number.isNaN(startMs) && startMs <= now) return 'started';
+    return 'upcoming';
+  })();
+  const canCancel = (booking.status === 'PENDING' || booking.status === 'CONFIRMED') && showTimeState === 'upcoming';
   const seatDetails = booking.seats && booking.seats.length > 0 ? booking.seats : location.state?.selectedSeats;
 
   return (
@@ -508,7 +526,7 @@ export default function CheckoutPage() {
               <Button
                 size="lg"
                 loading={actionLoading}
-                disabled={actionLoading || isTimerZero}
+                disabled={actionLoading || isTimerZero || showTimeState !== 'upcoming'}
                 onClick={handleConfirm}
                 className="w-full"
               >
@@ -523,7 +541,7 @@ export default function CheckoutPage() {
               </Button>
             )}
 
-            {(booking.status === 'PENDING' || booking.status === 'CONFIRMED') && (
+            {canCancel && (
               <Button
                 variant="danger"
                 size="md"
@@ -533,6 +551,14 @@ export default function CheckoutPage() {
               >
                 Cancel Booking
               </Button>
+            )}
+
+            {(booking.status === 'PENDING' || booking.status === 'CONFIRMED') && showTimeState !== 'upcoming' && (
+              <p className="rounded-sm bg-white/[0.04] border border-white/10 px-3.5 py-2.5 text-center font-body text-body-sm text-on-surface-variant">
+                {showTimeState === 'completed'
+                  ? 'Show completed — cancellation is no longer available.'
+                  : 'Show already started — cancellation is no longer available.'}
+              </p>
             )}
 
             <Button as={Link} to="/bookings" variant="ghost" size="sm" className="w-full mt-1">
