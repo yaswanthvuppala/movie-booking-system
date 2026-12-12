@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import StatusBadge from './StatusBadge';
+import Select from './ui/Select';
 
 export default function Navbar() {
   const { user, city, cities, setCity, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isPartner = user?.role === 'PARTNER';
@@ -21,6 +23,18 @@ export default function Navbar() {
     navigate(wasAdmin ? '/a/admin' : '/auth');
   }
 
+  function handleSectionLink(sectionId) {
+    setMobileOpen(false);
+    if (location.pathname === '/') {
+      const el = document.getElementById(sectionId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+    navigate(`/#${sectionId}`);
+  }
+
   function getInitials(name = '') {
     return (
       name
@@ -34,120 +48,226 @@ export default function Navbar() {
 
   const navClass = ({ isActive }) =>
     isActive
-      ? 'px-3.5 py-2 rounded bg-surface-container border border-outline-variant text-on-surface font-label text-label-md whitespace-nowrap shadow-sm'
-      : 'px-3.5 py-2 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container/60 font-label text-label-md transition-colors duration-state-change whitespace-nowrap';
+      ? 'px-3.5 py-1.5 rounded-full bg-white/[0.1] border border-white/15 text-on-surface font-label text-label-md whitespace-nowrap shadow-sm'
+      : 'px-3.5 py-1.5 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-white/[0.06] font-label text-label-md transition-all duration-state-change whitespace-nowrap';
 
-  const cityOptions = ['All', ...cities];
+  const sectionBtnClass =
+    'px-3.5 py-1.5 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-white/[0.06] font-label text-label-md transition-all duration-state-change whitespace-nowrap';
+
+  const cityOptions = ['All', ...cities].map((c) => ({
+    value: c,
+    label: c === 'All' ? 'All Cities' : c,
+  }));
 
   return (
-    <header className="sticky top-0 z-40 bg-surface-container-low/90 backdrop-blur-md border-b border-outline-variant/80">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 sm:gap-6">
-          <Link to={brandTarget} className="flex items-center gap-2.5 shrink-0 group">
-            <span className="w-9 h-9 rounded bg-primary group-hover:bg-primary-hover text-on-primary flex items-center justify-center shadow-sm shadow-primary/30 transition-colors">
-              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">movie</span>
-            </span>
-            <span className="font-headline text-title-lg text-on-surface tracking-tight">CineBook</span>
-          </Link>
+    <header className="sticky top-0 z-40 px-4 sm:px-6 pt-3 pb-1 pointer-events-none">
+      <div className="max-w-7xl mx-auto cb-glass-strong rounded-lg px-4 sm:px-5 h-16 flex items-center justify-between gap-3 pointer-events-auto">
+        {/* Left: Brand */}
+        <Link to={brandTarget} className="flex items-center gap-2.5 shrink-0 group">
+          <span className="w-9 h-9 rounded-sm bg-gradient-to-br from-primary to-primary-hover flex items-center justify-center shadow-violet-glow border border-white/15 group-hover:scale-105 transition-transform duration-state-change">
+            <svg viewBox="0 0 24 24" className="w-5 h-5 text-on-primary" fill="none" aria-hidden="true">
+              <path
+                d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v2a2 2 0 1 0 0 4v3A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-3a2 2 0 1 0 0-4v-2Z"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinejoin="round"
+              />
+              <path d="M10.5 9.5 14.5 12l-4 2.5v-5Z" fill="#67E8F9" />
+            </svg>
+          </span>
+          <span className="font-headline text-title-lg font-bold tracking-tight text-on-surface">
+            Cine<span className="text-primary-soft">Book</span>
+          </span>
+        </Link>
 
+        {/* Center: Primary Navigation */}
+        <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1">
           {showBrowseControls && (
-            <div className="hidden sm:flex items-center gap-2 bg-surface-container border border-outline-variant rounded px-3 py-1.5">
-              <span className="material-symbols-outlined text-body-lg text-primary" aria-hidden="true">location_on</span>
-              <select
-                aria-label="Select city"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="bg-transparent border-none p-0 pr-6 text-label-md font-label text-on-surface focus:ring-0 cursor-pointer"
+            <>
+              <NavLink to="/" end className={navClass}>
+                Home
+              </NavLink>
+              <NavLink to="/movies" className={navClass}>
+                Explore Movies
+              </NavLink>
+              <button
+                type="button"
+                onClick={() => handleSectionLink('how-it-works')}
+                className={sectionBtnClass}
               >
-                {cityOptions.map((c) => (
-                  <option key={c} value={c} className="bg-surface-container text-on-surface">
-                    {c === 'All' ? 'All Cities' : c}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
-
-        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1.5">
-          {showBrowseControls && (
-            <NavLink to="/" end className={navClass}>Movies</NavLink>
+                How It Works
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSectionLink('why-cinebook')}
+                className={sectionBtnClass}
+              >
+                About
+              </button>
+            </>
           )}
           {user?.role === 'CUSTOMER' && (
-            <NavLink to="/bookings" className={navClass}>My Bookings</NavLink>
+            <NavLink to="/bookings" className={navClass}>
+              My Bookings
+            </NavLink>
           )}
           {isPartner && (
-            <NavLink to="/partner" className={navClass}>Partner Portal</NavLink>
+            <NavLink to="/partner" className={navClass}>
+              Partner Portal
+            </NavLink>
           )}
           {isAdmin && (
-            <NavLink to="/a/admin" className={navClass}>Admin Console</NavLink>
-          )}
-          {user && (
-            <NavLink to="/profile" className={navClass}>Profile</NavLink>
+            <NavLink to="/a/admin" className={navClass}>
+              Admin Console
+            </NavLink>
           )}
         </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Right: City Selector + Auth Controls */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {showBrowseControls && (
+            <Select
+              variant="pill"
+              align="right"
+              icon="location_on"
+              ariaLabel="Select city"
+              value={city}
+              onChange={setCity}
+              options={cityOptions}
+              className="hidden sm:flex"
+            />
+          )}
+
           {user ? (
             <>
               <Link
                 to="/profile"
                 title="View Profile"
-                className="hidden sm:flex items-center gap-2.5 bg-surface-container hover:bg-surface-container-high border border-outline-variant rounded-full pl-2 pr-3 py-1 transition-colors duration-state-change"
+                className="hidden sm:flex items-center gap-2 bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 rounded-full pl-1.5 pr-3 py-1 transition-all duration-state-change"
               >
-                <span className="w-6 h-6 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center font-label text-label-sm">
+                <span className="w-7 h-7 rounded-full bg-primary-container border border-primary/40 text-on-primary-container flex items-center justify-center font-label text-label-sm">
                   {getInitials(user.name)}
                 </span>
-                <span className="font-label text-label-md text-on-surface">{user.name}</span>
+                <span className="font-label text-label-md text-on-surface max-w-[110px] truncate">
+                  {user.name}
+                </span>
                 <StatusBadge value={user.role} />
               </Link>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="inline-flex items-center justify-center gap-1.5 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface px-3.5 py-1.5 font-label text-label-md transition-colors duration-state-change"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 text-on-surface px-3.5 py-1.5 font-label text-label-md transition-colors duration-state-change"
               >
-                <span className="material-symbols-outlined text-body-lg" aria-hidden="true">logout</span>
+                <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                  logout
+                </span>
                 <span className="hidden sm:inline">Logout</span>
               </button>
             </>
           ) : (
-            <Link
-              to="/auth"
-              className="inline-flex items-center justify-center gap-1.5 rounded bg-primary hover:bg-primary-hover text-on-primary px-4 py-1.5 font-label text-label-md shadow-sm shadow-primary/25 transition-colors duration-state-change"
-            >
-              Sign In
-            </Link>
+            <div className="hidden sm:flex items-center gap-2">
+              <Link
+                to="/auth"
+                className="px-3.5 py-1.5 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-white/[0.06] font-label text-label-md transition-colors"
+              >
+                Sign In
+              </Link>
+              <Link
+                to="/auth?mode=register"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary px-4 py-1.5 font-label text-label-md shadow-violet-glow transition-all duration-state-change"
+              >
+                Get Started
+              </Link>
+            </div>
           )}
 
           <button
             type="button"
             aria-label="Toggle navigation menu"
+            aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((o) => !o)}
-            className="md:hidden inline-flex items-center justify-center rounded bg-surface-container border border-outline-variant text-on-surface p-2"
+            className="lg:hidden inline-flex items-center justify-center rounded-full bg-white/[0.06] border border-white/15 text-on-surface p-2 hover:bg-white/[0.1] transition-colors"
           >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
               {mobileOpen ? 'close' : 'menu'}
             </span>
           </button>
         </div>
       </div>
 
+      {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-outline-variant bg-surface-container-low px-4 py-3 flex flex-col gap-2">
+        <div className="lg:hidden max-w-7xl mx-auto mt-2 cb-glass-strong rounded-lg p-4 flex flex-col gap-2 pointer-events-auto">
           {showBrowseControls && (
-            <NavLink to="/" end onClick={() => setMobileOpen(false)} className={navClass}>Movies</NavLink>
+            <>
+              <div className="sm:hidden mb-1">
+                <Select
+                  variant="field"
+                  icon="location_on"
+                  ariaLabel="Select city mobile"
+                  value={city}
+                  onChange={setCity}
+                  options={cityOptions}
+                />
+              </div>
+              <NavLink to="/" end onClick={() => setMobileOpen(false)} className={navClass}>
+                Home
+              </NavLink>
+              <NavLink to="/movies" onClick={() => setMobileOpen(false)} className={navClass}>
+                Explore Movies
+              </NavLink>
+              <button
+                type="button"
+                onClick={() => handleSectionLink('how-it-works')}
+                className={`${sectionBtnClass} text-left`}
+              >
+                How It Works
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSectionLink('why-cinebook')}
+                className={`${sectionBtnClass} text-left`}
+              >
+                About
+              </button>
+            </>
           )}
           {user?.role === 'CUSTOMER' && (
-            <NavLink to="/bookings" onClick={() => setMobileOpen(false)} className={navClass}>My Bookings</NavLink>
+            <NavLink to="/bookings" onClick={() => setMobileOpen(false)} className={navClass}>
+              My Bookings
+            </NavLink>
           )}
           {isPartner && (
-            <NavLink to="/partner" onClick={() => setMobileOpen(false)} className={navClass}>Partner Portal</NavLink>
+            <NavLink to="/partner" onClick={() => setMobileOpen(false)} className={navClass}>
+              Partner Portal
+            </NavLink>
           )}
           {isAdmin && (
-            <NavLink to="/a/admin" onClick={() => setMobileOpen(false)} className={navClass}>Admin Console</NavLink>
+            <NavLink to="/a/admin" onClick={() => setMobileOpen(false)} className={navClass}>
+              Admin Console
+            </NavLink>
           )}
-          {user && (
-            <NavLink to="/profile" onClick={() => setMobileOpen(false)} className={navClass}>Profile</NavLink>
+          {user ? (
+            <NavLink to="/profile" onClick={() => setMobileOpen(false)} className={navClass}>
+              Profile ({user.name})
+            </NavLink>
+          ) : (
+            <div className="sm:hidden grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
+              <Link
+                to="/auth"
+                onClick={() => setMobileOpen(false)}
+                className="cb-btn-secondary py-2 text-center"
+              >
+                Sign In
+              </Link>
+              <Link
+                to="/auth?mode=register"
+                onClick={() => setMobileOpen(false)}
+                className="cb-btn-primary py-2 text-center"
+              >
+                Get Started
+              </Link>
+            </div>
           )}
         </div>
       )}

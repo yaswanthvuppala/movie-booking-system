@@ -1,10 +1,17 @@
-import { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { loginUser, registerUser } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import GlassCard from '../components/ui/GlassCard';
+import Button from '../components/ui/Button';
+import Input from '../components/ui/Input';
+import Alert from '../components/ui/Alert';
 
 export default function AuthPage() {
-  const [mode, setMode] = useState('login');
+  const [searchParams] = useSearchParams();
+  const initialMode = searchParams.get('mode') === 'register' ? 'register' : 'login';
+
+  const [mode, setMode] = useState(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -15,27 +22,44 @@ export default function AuthPage() {
   const { user, saveAuth } = useAuth();
   const navigate = useNavigate();
 
+  useEffect(() => {
+    const paramMode = searchParams.get('mode');
+    if (paramMode === 'register' || paramMode === 'login') {
+      setMode(paramMode);
+      setError('');
+    }
+  }, [searchParams]);
+
   if (user) {
     if (user.role === 'PARTNER') return <Navigate to="/partner" replace />;
     if (user.role === 'PLATFORM_ADMIN') return <Navigate to="/a/admin" replace />;
-    return <Navigate to="/" replace />;
+    return <Navigate to="/movies" replace />;
   }
 
   function redirectByRole(userRole) {
     if (userRole === 'PARTNER') navigate('/partner');
-    else navigate('/');
+    else navigate('/movies');
   }
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    setLoading(true);
 
+    if (mode === 'register' && name.trim().length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (mode === 'register' && password.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+
+    setLoading(true);
     try {
       const data =
         mode === 'login'
           ? await loginUser(email, password)
-          : await registerUser(name, email, password, role);
+          : await registerUser(name.trim(), email.trim(), password, role);
 
       if (data.user?.role === 'PLATFORM_ADMIN') {
         setError('Invalid email or password.');
@@ -53,143 +77,197 @@ export default function AuthPage() {
   }
 
   return (
-    <main className="flex-1 flex items-center justify-center px-4 py-12">
-      <section className="w-full max-w-md cb-card p-6 sm:p-8 flex flex-col gap-6">
-        <div className="flex flex-col gap-1.5 text-center">
-          <h1 className="font-headline text-headline-md text-on-surface">Welcome to CineBook</h1>
-          <p className="font-body text-body-md text-on-surface-variant">
-            Sign in as a customer or partner to manage bookings and shows.
-          </p>
-        </div>
+    <main className="relative flex-1 flex items-center justify-center px-4 sm:px-6 py-12 overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/4 w-96 h-96 rounded-full bg-primary/20 blur-[130px]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-0 right-1/4 w-80 h-80 rounded-full bg-cyan/10 blur-[120px]"
+      />
 
-        <div role="tablist" aria-label="Authentication mode" className="grid grid-cols-2 gap-1 bg-surface border border-outline-variant rounded p-1">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'login'}
-            onClick={() => { setMode('login'); setError(''); }}
-            className={`py-2 rounded font-label text-label-lg transition-colors duration-state-change ${
-              mode === 'login'
-                ? 'bg-surface-container-high text-on-surface shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'register'}
-            onClick={() => { setMode('register'); setError(''); }}
-            className={`py-2 rounded font-label text-label-lg transition-colors duration-state-change ${
-              mode === 'register'
-                ? 'bg-surface-container-high text-on-surface shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            Register
-          </button>
-        </div>
-
-        {error && (
-          <div className="rounded bg-danger-container border border-danger/40 px-4 py-3 font-body text-body-md text-on-danger-container">
-            {error}
+      <div className="relative w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left Cinematic Brand Panel */}
+        <GlassCard className="hidden lg:flex lg:col-span-5 p-8 flex-col justify-between relative overflow-hidden">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-16 -right-16 w-56 h-56 rounded-full bg-primary/25 blur-3xl"
+          />
+          <div className="flex flex-col gap-4">
+            <span className="inline-flex items-center gap-2 w-fit rounded-full bg-primary-container border border-primary/35 px-3 py-1 font-label text-label-sm text-on-primary-container uppercase">
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan" aria-hidden="true" />
+              CineBook Access
+            </span>
+            <h2 className="font-headline text-headline-lg text-on-surface leading-tight">
+              Reserve Your Seat Before Showtime Fills Up.
+            </h2>
+            <p className="font-body text-body-md text-on-surface-variant leading-relaxed">
+              Sign in as a customer to lock seats in real time and manage tickets, or register as a theatre partner to manage screens and schedules.
+            </p>
           </div>
-        )}
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-          {mode === 'register' && (
-            <>
-              <div className="flex flex-col gap-1.5">
-                <span className="font-label text-label-md text-on-surface">Account Type</span>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRole('CUSTOMER')}
-                    className={`rounded border px-3 py-2.5 text-left transition-colors duration-state-change ${
-                      role === 'CUSTOMER'
-                        ? 'bg-primary-container border-primary text-on-primary-container'
-                        : 'bg-surface border-outline-variant text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    <span className="block font-label text-label-md">Customer</span>
-                    <span className="block font-body text-body-sm opacity-80">Book movie tickets</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRole('PARTNER')}
-                    className={`rounded border px-3 py-2.5 text-left transition-colors duration-state-change ${
-                      role === 'PARTNER'
-                        ? 'bg-primary-container border-primary text-on-primary-container'
-                        : 'bg-surface border-outline-variant text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    <span className="block font-label text-label-md">Partner</span>
-                    <span className="block font-body text-body-sm opacity-80">Manage theatres & shows</span>
-                  </button>
-                </div>
+          <div className="flex flex-col gap-3 pt-6 border-t border-white/10">
+            <div className="flex items-center gap-3">
+              <span className="w-9 h-9 rounded-sm bg-white/[0.06] border border-white/10 flex items-center justify-center text-cyan">
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">event_seat</span>
+              </span>
+              <div>
+                <p className="font-label text-label-md text-on-surface">Live Seat Floor</p>
+                <p className="font-body text-body-sm text-on-surface-variant">5-minute protected seat hold</p>
               </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="w-9 h-9 rounded-sm bg-white/[0.06] border border-white/10 flex items-center justify-center text-primary-soft">
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">theaters</span>
+              </span>
+              <div>
+                <p className="font-label text-label-md text-on-surface">Partner Portal</p>
+                <p className="font-body text-body-sm text-on-surface-variant">Configure screens & class pricing</p>
+              </div>
+            </div>
+          </div>
+        </GlassCard>
 
-              <label className="flex flex-col gap-1.5">
-                <span className="font-label text-label-md text-on-surface">Full Name</span>
-                <input
+        {/* Right Glassmorphic Auth Form */}
+        <GlassCard strong as="section" className="lg:col-span-7 p-6 sm:p-9 flex flex-col gap-6">
+          <div className="flex flex-col gap-1.5">
+            <h1 className="font-headline text-headline-md sm:text-headline-lg text-on-surface">
+              {mode === 'login' ? 'Welcome back' : 'Create your account'}
+            </h1>
+            <p className="font-body text-body-md text-on-surface-variant">
+              {mode === 'login'
+                ? 'Sign in to access bookings, live holds, or your partner console.'
+                : 'Choose a customer or partner account to get started with CineBook.'}
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Authentication mode"
+            className="grid grid-cols-2 gap-1.5 bg-bg-secondary/90 border border-white/10 rounded p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
+              onClick={() => {
+                setMode('login');
+                setError('');
+              }}
+              className={`py-2 rounded-sm font-label text-label-md transition-all duration-state-change ${
+                mode === 'login'
+                  ? 'bg-surface-elevated text-on-surface border border-white/15 shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'register'}
+              onClick={() => {
+                setMode('register');
+                setError('');
+              }}
+              className={`py-2 rounded-sm font-label text-label-md transition-all duration-state-change ${
+                mode === 'register'
+                  ? 'bg-surface-elevated text-on-surface border border-white/15 shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Register
+            </button>
+          </div>
+
+          {error && <Alert type="error">{error}</Alert>}
+
+          <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+            {mode === 'register' && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="font-label text-label-md text-on-surface">Account Type</span>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setRole('CUSTOMER')}
+                      className={`rounded border px-3.5 py-3 text-left transition-all duration-state-change ${
+                        role === 'CUSTOMER'
+                          ? 'bg-primary-container border-primary text-on-primary-container shadow-sm'
+                          : 'bg-bg-secondary/70 border-white/10 text-on-surface-variant hover:text-on-surface hover:border-white/20'
+                      }`}
+                    >
+                      <span className="block font-label text-label-md">Customer</span>
+                      <span className="block font-body text-body-sm opacity-80">Book movie tickets</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRole('PARTNER')}
+                      className={`rounded border px-3.5 py-3 text-left transition-all duration-state-change ${
+                        role === 'PARTNER'
+                          ? 'bg-primary-container border-primary text-on-primary-container shadow-sm'
+                          : 'bg-bg-secondary/70 border-white/10 text-on-surface-variant hover:text-on-surface hover:border-white/20'
+                      }`}
+                    >
+                      <span className="block font-label text-label-md">Partner</span>
+                      <span className="block font-body text-body-sm opacity-80">Manage theatres & shows</span>
+                    </button>
+                  </div>
+                </div>
+
+                <Input
+                  label="Full Name"
+                  name="name"
+                  autoComplete="name"
+                  icon="person"
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Aarav Mehta"
-                  className="cb-input"
                 />
-              </label>
-            </>
-          )}
+              </>
+            )}
 
-          <label className="flex flex-col gap-1.5">
-            <span className="font-label text-label-md text-on-surface">Email</span>
-            <div className="relative flex items-center">
-              <span aria-hidden="true" className="material-symbols-outlined text-title-md text-on-surface-variant absolute left-3 pointer-events-none">
-                mail
-              </span>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="aarav@cinebook.in"
-                className="cb-input pl-10"
-              />
-            </div>
-          </label>
+            <Input
+              label="Email"
+              name="email"
+              autoComplete="email"
+              icon="mail"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="aarav@cinebook.in"
+            />
 
-          <label className="flex flex-col gap-1.5">
-            <span className="font-label text-label-md text-on-surface">Password</span>
-            <div className="relative flex items-center">
-              <span aria-hidden="true" className="material-symbols-outlined text-title-md text-on-surface-variant absolute left-3 pointer-events-none">
-                lock
-              </span>
-              <input
-                type="password"
-                required
-                minLength={mode === 'register' ? 8 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
-                className="cb-input pl-10"
-              />
-            </div>
-          </label>
+            <Input
+              label="Password"
+              name="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              icon="lock"
+              type="password"
+              allowTogglePassword
+              required
+              minLength={mode === 'register' ? 8 : 1}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
+            />
 
-          <button type="submit" disabled={loading} className="w-full cb-btn-primary py-3">
-            {loading
-              ? 'Please wait...'
-              : mode === 'login'
-              ? 'Sign In to CineBook'
-              : role === 'PARTNER'
-              ? 'Create Partner Account'
-              : 'Create Customer Account'}
-          </button>
-        </form>
-      </section>
+            <Button type="submit" loading={loading} size="lg" className="w-full mt-1">
+              {loading
+                ? 'Please wait...'
+                : mode === 'login'
+                ? 'Sign In to CineBook'
+                : role === 'PARTNER'
+                ? 'Create Partner Account'
+                : 'Create Customer Account'}
+            </Button>
+          </form>
+        </GlassCard>
+      </div>
     </main>
   );
 }
