@@ -205,3 +205,46 @@ Build the frontend for production:
 cd frontend
 npm run build
 ```
+
+---
+
+## Load Testing (Grafana k6 Release-Day Spike)
+
+Simulates a release-day ticket spike using [scripts/seed_loadtest.go](scripts/seed_loadtest.go) and [loadtest/release_day_spike.js](loadtest/release_day_spike.js) with two concurrent scenarios:
+- **`browse`**: `200` constant VUs polling `GET /api/v1/shows/{id}/seats` for `30s` (threshold: `p(95) < 50ms`).
+- **`book_spike`**: `500` shared-iterations VUs racing to book a fresh `60`-seat show via `POST /api/v1/bookings` (asserting strictly `201` or `409` with `0%` 5xx errors).
+
+### How to Run
+1. Seed 500 customer JWTs (`loadtest/tokens.json`) and a fresh 60-seat show:
+   ```powershell
+   go run ./scripts/seed_loadtest.go
+   ```
+2. Start the API with raised rate limits for the load test (and desired `DB_MAX_CONNS`, default `10`):
+   ```powershell
+   $env:RATE_LIMIT_BOOKINGS="10000"
+   $env:RATE_LIMIT_SHOWS_SEATS="100000"
+   $env:DB_MAX_CONNS="10" # or "15"
+   go run ./cmd/api
+   ```
+3. Execute Grafana k6:
+   ```powershell
+   k6 run loadtest/release_day_spike.js
+   ```
+
+### Benchmark Results (`k6 v2.4.0`, Windows Localhost)
+
+| Metric | `DB_MAX_CONNS=10` | `DB_MAX_CONNS=15` |
+|---|---|---|
+| Total `http_reqs` | `30,597` (`1,013.0/s`) | `43,956` (`1,459.5/s`) |
+| `browse` latency (`avg` / `med` / `p95`) | `98.97ms` / `86.41ms` / `208.96ms` | `37.24ms` / `23.23ms` / `101.51ms` |
+| `booking_created` (`201`) | `60` (exact 60-seat cap) | `60` (exact 60-seat cap) |
+| `booking_conflict` (`409`) | `137` | `57` |
+| `booking_5xx_rate` | `0.00%` (`0 / 500`) | `0.00%` (`0 / 500`) |
+| TCP `connectex` refusals (`status=0`) | `303` (`book_spike`), `180` (`browse`) | `383` (`book_spike`), `171` (`browse`) |
+
+**Key Observations:**
+- **Zero double-bookings & zero server errors**: Exactly `60` seats were booked in both runs with `0.00%` 5xx responses.
+- **DB pool scaling**: Increasing `DB_MAX_CONNS` from `10` to `15` improved total throughput by ~44% (`1,013.0/s` → `1,459.5/s`) and cut `browse p(95)` by more than half (`208.96ms` → `101.51ms`).
+- **Observed bottlenecks**:
+  1. Launching `700` VUs simultaneously at `t=0` overflowed Windows Desktop's `SOMAXCONN=200` TCP accept queue, causing local `connectex` (`status=0`) refusals.
+  2. `browse p(95)` exceeded `50ms` due to synchronous `log.Printf` mutex contention across 200 concurrent goroutines (`RequestLogger` + `ShowService.GetSeatMap`) and 2s Redis cache-expiry DB stampedes.

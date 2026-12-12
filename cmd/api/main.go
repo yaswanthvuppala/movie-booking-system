@@ -95,8 +95,8 @@ func main() {
 	withRole := func(role domain.Role, h http.HandlerFunc) http.Handler {
 		return requireAuth(middleware.RequireRoles(role)(h))
 	}
-	bookingsRateLimit := middleware.RateLimit(rdb, "bookings", 5, time.Minute)
-	seatsRateLimit := middleware.RateLimit(rdb, "shows_seats", 60, time.Minute)
+	bookingsRateLimit := middleware.RateLimit(rdb, "bookings", cfg.RateLimitBookings, time.Minute)
+	seatsRateLimit := middleware.RateLimit(rdb, "shows_seats", cfg.RateLimitShowsSeats, time.Minute)
 
 	mux := http.NewServeMux()
 
