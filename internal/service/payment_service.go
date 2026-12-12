@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -22,6 +24,7 @@ type PaymentService struct {
 	lockProvider  domain.SeatLockProvider
 	rdb           *redis.Client
 	webhookSecret []byte
+	refundWg      sync.WaitGroup
 }
 
 func NewPaymentService(
@@ -204,12 +207,17 @@ func extractRazorpayWebhookFields(envelope domain.RazorpayWebhookEnvelope) (razo
 	return razorpayPaymentID, orderID, status
 }
 
+// WaitPendingRefunds waits for any in-process fallback refund goroutines to finish.
+func (s *PaymentService) WaitPendingRefunds() {
+	s.refundWg.Wait()
+}
+
 func (s *PaymentService) finalizeWebhookPostCommit(
 	ctx context.Context,
 	res *domain.WebhookResult,
 	razorpayPaymentID string,
 ) {
-	if res.RefundRequired && res.Payment != nil {
+	if res.RefundRequired && res.Payment != nil && !res.OutboxEventPlaced {
 		refundTargetID := strings.TrimSpace(razorpayPaymentID)
 		if refundTargetID != "" && refundTargetID != res.Payment.GatewayRef {
 			updated, err := s.repo.UpdateGatewayRef(ctx, res.Payment.ID, refundTargetID)
@@ -223,15 +231,13 @@ func (s *PaymentService) finalizeWebhookPostCommit(
 			refundTargetID = res.Payment.GatewayRef
 		}
 
-		if _, err := s.gateway.Refund(ctx, domain.RefundRequest{
+		s.dispatchAsyncRefund(domain.RefundRequest{
 			PaymentID:  res.Payment.ID,
 			BookingID:  res.Payment.BookingID,
 			GatewayRef: refundTargetID,
 			Amount:     res.Payment.Amount,
 			Reason:     "seat_lock_expired_mid_payment",
-		}); err != nil {
-			log.Printf("warning: gateway refund failed for payment %s (booking %s): %v", res.Payment.ID, res.Payment.BookingID, err)
-		}
+		})
 	}
 
 	// Release Redis seat locks and invalidate seatmap cache after commit.
@@ -246,4 +252,30 @@ func (s *PaymentService) finalizeWebhookPostCommit(
 			log.Printf("warning: redis DEL failed for key %s on webhook: %v", cacheKey, err)
 		}
 	}
+}
+
+func (s *PaymentService) dispatchAsyncRefund(req domain.RefundRequest) {
+	if s.gateway == nil {
+		return
+	}
+
+	s.refundWg.Add(1)
+	go func() {
+		defer s.refundWg.Done()
+
+		backoffs := []time.Duration{200 * time.Millisecond, 500 * time.Millisecond, 1 * time.Second}
+		for attempt := 1; attempt <= len(backoffs); attempt++ {
+			attemptCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_, err := s.gateway.Refund(attemptCtx, req)
+			cancel()
+			if err == nil {
+				return
+			}
+			log.Printf("warning: async gateway refund attempt %d/%d failed for payment %s (booking %s): %v",
+				attempt, len(backoffs), req.PaymentID, req.BookingID, err)
+			if attempt < len(backoffs) {
+				time.Sleep(backoffs[attempt-1])
+			}
+		}
+	}()
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,6 +122,7 @@ func TestPaymentService_GatewayFailureAndWebhookRefund(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ProcessWebhook failed: %v", err)
 		}
+		svc.WaitPendingRefunds()
 		if !res.RefundRequired || len(gw.RefundCalls()) != 1 {
 			t.Fatalf("expected 1 refund call, got %d", len(gw.RefundCalls()))
 		}
@@ -176,6 +178,7 @@ func TestPaymentService_GatewayFailureAndWebhookRefund(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ProcessRazorpayWebhook failed: %v", err)
 		}
+		svc.WaitPendingRefunds()
 		if repo.lastPayload.GatewayRef != "order_Rzp123" || repo.lastPayload.AlternateGatewayRef != "pay_Rzp999" {
 			t.Fatalf("unexpected lookup payload: %+v", repo.lastPayload)
 		}
@@ -190,4 +193,100 @@ func TestPaymentService_GatewayFailureAndWebhookRefund(t *testing.T) {
 			t.Fatalf("expected 1 Redis UnlockAll call, got %d", locker.unlockCalls)
 		}
 	})
+
+	t.Run("OutboxEventPlaced skips synchronous refund and fallback retries on transient errors", func(t *testing.T) {
+		p := &domain.Payment{
+			ID:             uuid.New(),
+			BookingID:      uuid.New(),
+			IdempotencyKey: "rzp-idem-outbox",
+			Amount:         300,
+			Status:         domain.PaymentStatusRefunded,
+			GatewayRef:     "pay_Outbox123",
+		}
+		repo := &stubPaymentRepo{
+			paymentsByKey: map[string]*domain.Payment{"rzp-idem-outbox": p},
+			webhookRes: &domain.WebhookResult{
+				Payment:           p,
+				BookingStatus:     domain.BookingStatusFailed,
+				RefundRequired:    true,
+				OutboxEventPlaced: true,
+			},
+		}
+		gw := payment.NewMockPaymentGateway()
+		svc := NewPaymentService(repo, gw, nil, nil, secret)
+
+		rawBody := []byte(`{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_Outbox123","order_id":"order_Outbox123","status":"captured"}}}}`)
+		sig := signWebhookPayload(secret, rawBody)
+
+		_, err := svc.ProcessRazorpayWebhook(ctx, rawBody, sig, domain.RazorpayWebhookEnvelope{
+			Event: "payment.captured",
+			Payload: domain.RazorpayWebhookPayload{
+				Payment: &domain.RazorpayPaymentContainer{
+					Entity: domain.RazorpayPaymentEntity{
+						ID:      "pay_Outbox123",
+						OrderID: "order_Outbox123",
+						Status:  "captured",
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ProcessRazorpayWebhook failed: %v", err)
+		}
+		svc.WaitPendingRefunds()
+		if len(gw.RefundCalls()) != 0 {
+			t.Fatalf("expected 0 direct gateway refund calls when OutboxEventPlaced=true, got %d", len(gw.RefundCalls()))
+		}
+
+		// Verify fallback retries recover from a transient error.
+		flakyGW := &flakyRefundGateway{failFirst: 1}
+		fallbackRepo := &stubPaymentRepo{
+			paymentsByKey: map[string]*domain.Payment{"rzp-idem-retry": p},
+			webhookRes: &domain.WebhookResult{
+				Payment:           p,
+				BookingStatus:     domain.BookingStatusFailed,
+				RefundRequired:    true,
+				OutboxEventPlaced: false,
+			},
+		}
+		fallbackSvc := NewPaymentService(fallbackRepo, flakyGW, nil, nil, secret)
+		if _, err := fallbackSvc.ProcessRazorpayWebhook(ctx, rawBody, sig, domain.RazorpayWebhookEnvelope{
+			Event: "payment.captured",
+			Payload: domain.RazorpayWebhookPayload{
+				Payment: &domain.RazorpayPaymentContainer{
+					Entity: domain.RazorpayPaymentEntity{
+						ID:      "pay_Outbox123",
+						OrderID: "order_Outbox123",
+						Status:  "captured",
+					},
+				},
+			},
+		}); err != nil {
+			t.Fatalf("fallback ProcessRazorpayWebhook failed: %v", err)
+		}
+		fallbackSvc.WaitPendingRefunds()
+		if len(flakyGW.calls) != 2 {
+			t.Fatalf("expected 2 refund attempts (1 failure + 1 retry success), got %d", len(flakyGW.calls))
+		}
+	})
+}
+
+type flakyRefundGateway struct {
+	mu        sync.Mutex
+	failFirst int
+	calls     []domain.RefundRequest
+}
+
+func (g *flakyRefundGateway) InitiateCharge(context.Context, domain.ChargeRequest) (*domain.ChargeResponse, error) {
+	return nil, nil
+}
+
+func (g *flakyRefundGateway) Refund(_ context.Context, req domain.RefundRequest) (*domain.RefundResponse, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls = append(g.calls, req)
+	if len(g.calls) <= g.failFirst {
+		return nil, errors.New("transient timeout")
+	}
+	return &domain.RefundResponse{RefundRef: "rfnd_ok", Status: domain.PaymentStatusRefunded}, nil
 }

@@ -30,6 +30,7 @@ import (
 	"movie-booking-system/internal/payment"
 	"movie-booking-system/internal/repository"
 	"movie-booking-system/internal/service"
+	"movie-booking-system/internal/worker"
 )
 
 type webhookTestEnv struct {
@@ -452,8 +453,37 @@ func TestPaymentWebhookSuite(t *testing.T) {
 		if p1Status != domain.PaymentStatusRefunded {
 			t.Fatalf("expected user 1 payment status REFUNDED, got %s", p1Status)
 		}
-		if got := len(gw.RefundCalls()) - refundsBefore; got != 1 {
-			t.Fatalf("expected 1 refund call, got %d", got)
+
+		// Start OutboxRelay to process the RefundRequested outbox event asynchronously.
+		relay := worker.NewOutboxRelay(env.pool, worker.NewNotificationHandlerWithGateway(gw), 2)
+		relayCtx, relayCancel := context.WithCancel(ctx)
+		var relayWg sync.WaitGroup
+		relayWg.Add(1)
+		go func() {
+			defer relayWg.Done()
+			relay.Start(relayCtx)
+		}()
+
+		refundMatched := false
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			calls := gw.RefundCalls()
+			for i := refundsBefore; i < len(calls); i++ {
+				if calls[i].PaymentID == payment1.ID {
+					refundMatched = true
+					break
+				}
+			}
+			if refundMatched {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		relayCancel()
+		relayWg.Wait()
+
+		if !refundMatched {
+			t.Fatalf("expected OutboxRelay to trigger gateway refund for payment %s", payment1.ID)
 		}
 
 		// Assert User 2 can still confirm F7!

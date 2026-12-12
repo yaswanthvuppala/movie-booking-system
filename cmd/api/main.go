@@ -180,7 +180,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	notificationHandler := worker.NewNotificationHandler()
+	notificationHandler := worker.NewNotificationHandlerWithGateway(paymentGateway)
 	outboxRelay := worker.NewOutboxRelay(pool, notificationHandler, 4)
 
 	var relayWg sync.WaitGroup
@@ -207,5 +207,6 @@ func main() {
 		log.Printf("graceful shutdown failed: %v", err)
 	}
 	relayWg.Wait()
+	paymentService.WaitPendingRefunds()
 	log.Println("server stopped")
 }

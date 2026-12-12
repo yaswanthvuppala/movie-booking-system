@@ -21,6 +21,7 @@ import (
 	"movie-booking-system/internal/domain"
 	"movie-booking-system/internal/payment"
 	"movie-booking-system/internal/repository"
+	"movie-booking-system/internal/worker"
 )
 
 func openPaymentTestPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
@@ -236,11 +237,33 @@ func TestPaymentAndWebhookFlow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ProcessWebhook expired hold failed: %v", err)
 		}
-		if res.BookingStatus != domain.BookingStatusFailed || res.Payment.Status != domain.PaymentStatusRefunded || !res.RefundRequired {
-			t.Fatalf("expected FAILED booking and REFUNDED payment, got %+v", res)
+		if res.BookingStatus != domain.BookingStatusFailed || res.Payment.Status != domain.PaymentStatusRefunded || !res.RefundRequired || !res.OutboxEventPlaced {
+			t.Fatalf("expected FAILED booking, REFUNDED payment, and OutboxEventPlaced=true, got %+v", res)
 		}
-		if got := len(gw.RefundCalls()); got != 1 {
-			t.Fatalf("expected 1 gateway refund call, got %d", got)
+
+		// Run OutboxRelay to process the durable RefundRequested event.
+		relay := worker.NewOutboxRelay(pool, worker.NewNotificationHandlerWithGateway(gw), 2)
+		relayCtx, relayCancel := context.WithCancel(ctx)
+		var relayWg sync.WaitGroup
+		relayWg.Add(1)
+		go func() {
+			defer relayWg.Done()
+			relay.Start(relayCtx)
+		}()
+
+		refundCountForPayment := func() int {
+			cnt := 0
+			for _, c := range gw.RefundCalls() {
+				if c.PaymentID == p.ID {
+					cnt++
+				}
+			}
+			return cnt
+		}
+
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) && refundCountForPayment() == 0 {
+			time.Sleep(50 * time.Millisecond)
 		}
 
 		// Duplicate webhook must NOT trigger a second refund.
@@ -248,8 +271,12 @@ func TestPaymentAndWebhookFlow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("duplicate ProcessWebhook failed: %v", err)
 		}
-		if !dupRes.AlreadyProcessed || len(gw.RefundCalls()) != 1 {
-			t.Fatalf("expected duplicate webhook not to re-refund: dupRes=%+v refunds=%d", dupRes, len(gw.RefundCalls()))
+		time.Sleep(700 * time.Millisecond)
+		relayCancel()
+		relayWg.Wait()
+
+		if !dupRes.AlreadyProcessed || refundCountForPayment() != 1 {
+			t.Fatalf("expected duplicate webhook not to re-refund: dupRes=%+v refunds=%d", dupRes, refundCountForPayment())
 		}
 	})
 }

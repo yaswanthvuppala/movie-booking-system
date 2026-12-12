@@ -75,6 +75,70 @@ func TestNotificationHandler_IdempotencyAndValidation(t *testing.T) {
 	}
 }
 
+type stubRefundGateway struct {
+	mu      sync.Mutex
+	failFor int
+	calls   []domain.RefundRequest
+}
+
+func (g *stubRefundGateway) InitiateCharge(context.Context, domain.ChargeRequest) (*domain.ChargeResponse, error) {
+	return nil, nil
+}
+
+func (g *stubRefundGateway) Refund(_ context.Context, req domain.RefundRequest) (*domain.RefundResponse, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls = append(g.calls, req)
+	if len(g.calls) <= g.failFor {
+		return nil, errors.New("simulated gateway timeout")
+	}
+	return &domain.RefundResponse{
+		RefundRef: "rfnd_retry_ok",
+		Status:    domain.PaymentStatusRefunded,
+	}, nil
+}
+
+func TestNotificationHandler_RefundWithGatewayRetriesOnFailure(t *testing.T) {
+	ctx := context.Background()
+	gw := &stubRefundGateway{failFor: 1}
+	h := NewNotificationHandlerWithGateway(gw)
+
+	evID := uuid.New()
+	paymentID := uuid.New()
+	bookingID := uuid.New()
+	payload, _ := json.Marshal(map[string]any{
+		"booking_id":   bookingID,
+		"payment_id":   paymentID,
+		"gateway_ref":  "pay_RetryTest123",
+		"total_amount": 250.0,
+		"reason":       "seat_lock_expired_mid_payment",
+	})
+	ev := domain.OutboxEvent{
+		ID:        evID,
+		EventType: domain.OutboxEventRefundRequested,
+		Payload:   payload,
+	}
+
+	// Attempt 1 fails -> handler returns error and does NOT mark event processed.
+	if err := h.Handle(ctx, ev); err == nil {
+		t.Fatal("expected error when gateway Refund fails")
+	}
+	if h.HasProcessed(evID) {
+		t.Fatal("expected failed refund event not to be marked processed")
+	}
+
+	// Attempt 2 succeeds -> handler calls gateway again and marks event processed.
+	if err := h.Handle(ctx, ev); err != nil {
+		t.Fatalf("expected retry to succeed, got %v", err)
+	}
+	if !h.HasProcessed(evID) {
+		t.Fatal("expected event to be marked processed after successful refund")
+	}
+	if len(gw.calls) != 2 || gw.calls[1].GatewayRef != "pay_RetryTest123" || gw.calls[1].Amount != 250.0 {
+		t.Fatalf("unexpected gateway refund calls: %+v", gw.calls)
+	}
+}
+
 func openOutboxTestPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
 
