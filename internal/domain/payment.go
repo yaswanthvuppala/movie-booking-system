@@ -26,8 +26,9 @@ const (
 var (
 	ErrPaymentNotFound         = errors.New("payment not found")
 	ErrIdempotencyKeyRequired  = errors.New("Idempotency-Key header is required")
-	ErrIdempotencyKeyConflict  = errors.New("idempotency key already used for a different booking")
-	ErrInvalidWebhookSignature = errors.New("invalid webhook signature")
+	ErrIdempotencyKeyConflict   = errors.New("idempotency key already used for a different booking")
+	ErrInvalidWebhookSignature  = errors.New("invalid webhook signature")
+	ErrInvalidCheckoutSignature = errors.New("invalid razorpay checkout signature")
 )
 
 type Payment struct {
@@ -126,6 +127,19 @@ type WebhookResult struct {
 	OutboxEventPlaced bool        `json:"outbox_event_placed"`
 	Ignored           bool        `json:"ignored,omitempty"`
 	Event             string      `json:"event,omitempty"`
+}
+
+type CheckoutVerifyRequest struct {
+	RazorpayOrderID   string `json:"razorpay_order_id"`
+	RazorpayPaymentID string `json:"razorpay_payment_id"`
+	RazorpaySignature string `json:"razorpay_signature"`
+}
+
+type CheckoutVerifyResponse struct {
+	Verified  bool   `json:"verified"`
+	OrderID   string `json:"order_id"`
+	PaymentID string `json:"payment_id"`
+	Status    string `json:"status"`
 }
 
 type PaymentGateway interface {

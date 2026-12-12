@@ -185,3 +185,27 @@ func TestBookingService_ConfirmAndCancelUnlockSeats(t *testing.T) {
 		t.Fatalf("expected UnlockAll after CancelBooking, calls=%d", locker.unlockCalls)
 	}
 }
+
+func TestBookingService_CancelBookingRejectsStartedOrCompletedShow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "completed show", err: domain.ErrBookingShowCompleted},
+		{name: "started show", err: domain.ErrBookingShowStarted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &stubBookingRepo{cancelErr: tc.err}
+			locker := &stubSeatLockProvider{}
+			svc := NewBookingService(repo, locker, nil)
+
+			_, err := svc.CancelBooking(context.Background(), uuid.New(), uuid.New())
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("expected %v, got %v", tc.err, err)
+			}
+			if locker.unlockCalls != 0 {
+				t.Fatalf("expected 0 UnlockAll calls on rejected cancel, got %d", locker.unlockCalls)
+			}
+		})
+	}
+}

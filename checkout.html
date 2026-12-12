@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <body>
+    <button id="pay">Pay Now</button>
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <script>
+      document.getElementById("pay").onclick = function () {
+        new Razorpay({
+          key: "rzp_test_UAhdo6qYqsST6C",
+          order_id: "order_UAmslpTBjEWqmi",
+          name: "CineBook Test",
+          handler: function (res) {
+            document.body.innerHTML += "<pre>" + JSON.stringify(res, null, 2) + "</pre>";
+          }
+        }).open();
+      };
+    </script>
+  </body>
+</html>

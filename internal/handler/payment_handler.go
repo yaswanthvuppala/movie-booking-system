@@ -65,3 +65,28 @@ func (h *PaymentHandler) InitiatePayment(w http.ResponseWriter, r *http.Request)
 		"created": created,
 	})
 }
+
+func (h *PaymentHandler) VerifyPaymentCallback(w http.ResponseWriter, r *http.Request) {
+	if _, ok := middleware.GetUserID(r.Context()); !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	var req domain.CheckoutVerifyRequest
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	resp, err := h.paymentService.VerifyCheckoutCallback(r.Context(), req)
+	if err != nil {
+		if errors.Is(err, domain.ErrInvalidCheckoutSignature) {
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, resp)
+}

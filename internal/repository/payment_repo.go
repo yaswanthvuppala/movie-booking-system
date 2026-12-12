@@ -299,7 +299,7 @@ func (r *PaymentRepo) ProcessPaymentWebhook(ctx context.Context, payload domain.
 		}
 
 		// Hold expired / cancelled before webhook arrived -> mark FAILED + REFUNDED.
-		return finalizeRefundTx(ctx, tx, payment, bookingUserID, showID, seatIDs, seatStrings)
+		return finalizeRefundTx(ctx, tx, payment, bookingUserID, showID, seatIDs, seatStrings, payload.AlternateGatewayRef)
 	}
 
 	if _, err := tx.Exec(ctx, "SAVEPOINT before_webhook_seat_book"); err != nil {
@@ -342,7 +342,7 @@ func (r *PaymentRepo) ProcessPaymentWebhook(ctx context.Context, payload domain.
 		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT before_webhook_seat_book"); err != nil {
 			return nil, fmt.Errorf("rollback webhook savepoint: %w", err)
 		}
-		return finalizeRefundTx(ctx, tx, payment, bookingUserID, showID, seatIDs, seatStrings)
+		return finalizeRefundTx(ctx, tx, payment, bookingUserID, showID, seatIDs, seatStrings, payload.AlternateGatewayRef)
 	}
 
 	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT before_webhook_seat_book"); err != nil {
@@ -401,6 +401,7 @@ func finalizeRefundTx(
 	userID, showID uuid.UUID,
 	seatIDs []uuid.UUID,
 	seatStrings []string,
+	refundGatewayRef string,
 ) (*domain.WebhookResult, error) {
 	if len(seatStrings) > 0 {
 		if _, err := tx.Exec(
@@ -417,22 +418,59 @@ func finalizeRefundTx(
 	if _, err := tx.Exec(ctx, `UPDATE bookings SET status = $2 WHERE id = $1`, payment.BookingID, domain.BookingStatusFailed); err != nil {
 		return nil, fmt.Errorf("mark booking failed on expired hold: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE payments SET status = $2 WHERE id = $1`, payment.ID, domain.PaymentStatusRefunded); err != nil {
-		return nil, fmt.Errorf("mark payment refunded on expired hold: %w", err)
+
+	refundRef := strings.TrimSpace(refundGatewayRef)
+	if refundRef != "" && refundRef != payment.GatewayRef {
+		if _, err := tx.Exec(
+			ctx,
+			`UPDATE payments SET status = $2, gateway_ref = $3 WHERE id = $1`,
+			payment.ID, domain.PaymentStatusRefunded, refundRef,
+		); err != nil {
+			return nil, fmt.Errorf("mark payment refunded and store gateway_ref: %w", err)
+		}
+		payment.GatewayRef = refundRef
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE payments SET status = $2 WHERE id = $1`, payment.ID, domain.PaymentStatusRefunded); err != nil {
+			return nil, fmt.Errorf("mark payment refunded on expired hold: %w", err)
+		}
 	}
 	payment.Status = domain.PaymentStatusRefunded
+
+	eventPayload, err := json.Marshal(map[string]any{
+		"booking_id":   payment.BookingID,
+		"payment_id":   payment.ID,
+		"user_id":      userID,
+		"show_id":      showID,
+		"gateway_ref":  payment.GatewayRef,
+		"total_amount": payment.Amount,
+		"reason":       "seat_lock_expired_mid_payment",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal refund outbox payload: %w", err)
+	}
+
+	if _, err := tx.Exec(
+		ctx,
+		`INSERT INTO outbox_events (event_type, payload, status) VALUES ($1, $2::jsonb, $3)`,
+		domain.OutboxEventRefundRequested,
+		string(eventPayload),
+		domain.OutboxStatusPending,
+	); err != nil {
+		return nil, fmt.Errorf("insert refund outbox event: %w", err)
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit refund webhook tx: %w", err)
 	}
 
 	return &domain.WebhookResult{
-		Payment:        payment,
-		BookingStatus:  domain.BookingStatusFailed,
-		ShowID:         showID,
-		UserID:         userID,
-		SeatIDs:        seatIDs,
-		RefundRequired: true,
+		Payment:           payment,
+		BookingStatus:     domain.BookingStatusFailed,
+		ShowID:            showID,
+		UserID:            userID,
+		SeatIDs:           seatIDs,
+		RefundRequired:    true,
+		OutboxEventPlaced: true,
 	}, nil
 }
 

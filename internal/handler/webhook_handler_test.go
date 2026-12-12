@@ -72,19 +72,19 @@ func (r *spyWebhookRepo) ProcessPaymentWebhook(_ context.Context, payload domain
 func TestWebhookHandler_RazorpayEvents(t *testing.T) {
 	const rzpSecret = "rzp_whsec_handler_test"
 
-	newTestMux := func(repo domain.PaymentRepository, gw domain.PaymentGateway) *http.ServeMux {
+	newTestMux := func(repo domain.PaymentRepository, gw domain.PaymentGateway) (*http.ServeMux, *service.PaymentService) {
 		svc := service.NewPaymentService(repo, gw, nil, nil, rzpSecret)
 		h := NewPaymentHandler(svc)
 		mux := http.NewServeMux()
 		mux.HandleFunc("POST /api/v1/webhooks/payment", h.HandleWebhook)
 		mux.HandleFunc("POST /api/v1/webhooks/razorpay", h.HandleRazorpayWebhook)
-		return mux
+		return mux, svc
 	}
 
 	t.Run("rejects invalid or missing X-Razorpay-Signature with 401 before unmarshaling", func(t *testing.T) {
 		repo := newSpyWebhookRepo()
 		gw := payment.NewMockPaymentGateway()
-		mux := newTestMux(repo, gw)
+		mux, _ := newTestMux(repo, gw)
 
 		// Malformed JSON should still yield 401 when signature is invalid, proving signature runs before JSON unmarshaling.
 		rawBody := []byte(`{not-valid-json`)
@@ -124,7 +124,7 @@ func TestWebhookHandler_RazorpayEvents(t *testing.T) {
 			BookingStatus:     domain.BookingStatusConfirmed,
 			OutboxEventPlaced: true,
 		}
-		mux := newTestMux(repo, gw)
+		mux, _ := newTestMux(repo, gw)
 
 		rawBody := []byte(`{
 			"entity":"event",
@@ -179,7 +179,7 @@ func TestWebhookHandler_RazorpayEvents(t *testing.T) {
 			BookingStatus:  domain.BookingStatusFailed,
 			RefundRequired: true,
 		}
-		mux := newTestMux(repo, gw)
+		mux, svc := newTestMux(repo, gw)
 
 		rawBody := []byte(`{
 			"event":"order.paid",
@@ -192,6 +192,7 @@ func TestWebhookHandler_RazorpayEvents(t *testing.T) {
 		req.Header.Set("X-Razorpay-Signature", signBody(rzpSecret, rawBody))
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
+		svc.WaitPendingRefunds()
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
@@ -223,7 +224,7 @@ func TestWebhookHandler_RazorpayEvents(t *testing.T) {
 			Payment:       p,
 			BookingStatus: domain.BookingStatusFailed,
 		}
-		mux := newTestMux(repo, gw)
+		mux, _ := newTestMux(repo, gw)
 
 		rawBody := []byte(`{
 			"event":"payment.failed",
@@ -251,7 +252,7 @@ func TestWebhookHandler_RazorpayEvents(t *testing.T) {
 	t.Run("unhandled event returns 200 OK without touching repo", func(t *testing.T) {
 		repo := newSpyWebhookRepo()
 		gw := payment.NewMockPaymentGateway()
-		mux := newTestMux(repo, gw)
+		mux, _ := newTestMux(repo, gw)
 
 		rawBody := []byte(`{"event":"payment.authorized","payload":{"payment":{"entity":{"id":"pay_Auth1","order_id":"order_Auth1","status":"authorized"}}}}`)
 
@@ -293,7 +294,7 @@ func TestWebhookHandler_RazorpayEvents(t *testing.T) {
 			AlreadyProcessed: true,
 			RefundRequired:   true, // should still be ignored because AlreadyProcessed is true
 		}
-		mux := newTestMux(repo, gw)
+		mux, _ := newTestMux(repo, gw)
 
 		rawBody := []byte(`{"event":"order.paid","payload":{"payment":{"entity":{"id":"pay_Dup1","order_id":"order_Dup123","status":"captured"}}}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/razorpay", bytes.NewReader(rawBody))

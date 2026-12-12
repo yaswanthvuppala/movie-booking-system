@@ -131,7 +131,9 @@ func handleBookingError(w http.ResponseWriter, err error, fallbackMsg string) {
 	switch {
 	case errors.Is(err, domain.ErrSeatsUnavailable),
 		errors.Is(err, domain.ErrBookingExpired),
-		errors.Is(err, domain.ErrBookingInvalidState):
+		errors.Is(err, domain.ErrBookingInvalidState),
+		errors.Is(err, domain.ErrBookingShowStarted),
+		errors.Is(err, domain.ErrBookingShowCompleted):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrEmptySeatSelection):
 		writeError(w, http.StatusBadRequest, err.Error())

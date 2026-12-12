@@ -146,6 +146,7 @@ func main() {
 	mux.Handle("GET /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.GetBookingByID))
 	mux.Handle("POST /api/v1/bookings/{id}/confirm", withRole(domain.RoleCustomer, bookingHandler.ConfirmBooking))
 	mux.Handle("POST /api/v1/bookings/{id}/payment", withRole(domain.RoleCustomer, paymentHandler.InitiatePayment))
+	mux.Handle("POST /api/v1/payments/verify", withRole(domain.RoleCustomer, paymentHandler.VerifyPaymentCallback))
 	mux.Handle("DELETE /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.CancelBooking))
 
 	// Payment gateway webhook routes (HMAC-SHA256 authenticated)
@@ -180,7 +181,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	notificationHandler := worker.NewNotificationHandler()
+	notificationHandler := worker.NewNotificationHandlerWithGateway(paymentGateway)
 	outboxRelay := worker.NewOutboxRelay(pool, notificationHandler, 4)
 
 	var relayWg sync.WaitGroup
@@ -207,5 +208,6 @@ func main() {
 		log.Printf("graceful shutdown failed: %v", err)
 	}
 	relayWg.Wait()
+	paymentService.WaitPendingRefunds()
 	log.Println("server stopped")
 }

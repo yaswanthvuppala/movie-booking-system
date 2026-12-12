@@ -1,18 +1,81 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { cancelBooking, confirmBooking, getBookingById } from '../api/client';
+import {
+  cancelBooking,
+  confirmBooking,
+  getBookingById,
+  initiatePayment,
+  verifyRazorpayPayment,
+} from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import MoviePoster from '../components/MoviePoster';
 import StatusBadge from '../components/StatusBadge';
+import GlassCard from '../components/ui/GlassCard';
+import Button from '../components/ui/Button';
+import Alert from '../components/ui/Alert';
+
+function getOrCreateIdempotencyKey(bookingId) {
+  const storageKey = `cinebook_idem_${bookingId}`;
+  try {
+    const existing = sessionStorage.getItem(storageKey);
+    if (existing) return existing;
+    const compactId = bookingId.replace(/-/g, '').slice(0, 20);
+    const key = `bk-${compactId}-${Date.now().toString(36)}`;
+    sessionStorage.setItem(storageKey, key);
+    return key;
+  } catch (_) {
+    return `bk-${bookingId.replace(/-/g, '').slice(0, 20)}-${Date.now().toString(36)}`;
+  }
+}
+
+function clearIdempotencyKey(bookingId) {
+  try {
+    sessionStorage.removeItem(`cinebook_idem_${bookingId}`);
+  } catch (_) {}
+}
+
+function ensureRazorpayLoaded() {
+  if (typeof window !== 'undefined' && typeof window.Razorpay === 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src*="checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Failed to load Razorpay Checkout SDK.')), {
+        once: true,
+      });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Failed to load Razorpay Checkout SDK.'));
+    document.body.appendChild(script);
+  });
+}
 
 export default function CheckoutPage() {
   const { id: bookingId } = useParams();
   const location = useLocation();
+  const { user } = useAuth();
+  const mountedRef = useRef(true);
 
   const [booking, setBooking] = useState(location.state?.booking || null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [loading, setLoading] = useState(!location.state?.booking);
   const [actionLoading, setActionLoading] = useState(false);
+  const [paymentStage, setPaymentStage] = useState('idle'); // idle | opening | verifying | awaiting_webhook
+  const [statusNote, setStatusNote] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -27,8 +90,17 @@ export default function CheckoutPage() {
       .finally(() => {
         if (active) setLoading(false);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [bookingId]);
+
+  useEffect(() => {
+    if (booking && booking.status !== 'PENDING') {
+      clearIdempotencyKey(bookingId);
+      setPaymentStage('idle');
+    }
+  }, [booking, bookingId]);
 
   useEffect(() => {
     if (!booking || booking.status !== 'PENDING' || !booking.expires_at) {
@@ -46,29 +118,158 @@ export default function CheckoutPage() {
     return () => clearInterval(timer);
   }, [booking]);
 
-  async function handleConfirm() {
+  async function pollForWebhookConfirmation(paymentId) {
+    const maxAttempts = 15;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (!mountedRef.current) return;
+      try {
+        const latest = await getBookingById(bookingId);
+        if (!mountedRef.current) return;
+        setBooking(latest);
+        if (latest.status !== 'PENDING') {
+          setPaymentStage('idle');
+          setActionLoading(false);
+          setStatusNote('');
+          clearIdempotencyKey(bookingId);
+          return;
+        }
+      } catch (_) {}
+
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+
+    if (mountedRef.current) {
+      setPaymentStage('awaiting_webhook');
+      setActionLoading(false);
+      setStatusNote(
+        `Payment signature verified (${paymentId}). Waiting for Razorpay webhook confirmation — click Refresh Status shortly.`
+      );
+    }
+  }
+
+  async function handleRefreshStatus() {
     setError('');
     setActionLoading(true);
     try {
-      const updated = await confirmBooking(bookingId);
-      setBooking(updated);
+      const latest = await getBookingById(bookingId);
+      setBooking(latest);
+      if (latest.status !== 'PENDING') {
+        setPaymentStage('idle');
+        setStatusNote('');
+      }
     } catch (err) {
       setError(err.message);
-      try {
-        const latest = await getBookingById(bookingId);
-        setBooking(latest);
-      } catch (_) {}
     } finally {
       setActionLoading(false);
     }
   }
 
-  async function handleCancel() {
+  async function handleConfirm() {
     setError('');
+    setStatusNote('');
+    setActionLoading(true);
+    setPaymentStage('opening');
+
+    try {
+      const idemKey = getOrCreateIdempotencyKey(bookingId);
+      const initRes = await initiatePayment(bookingId, idemKey);
+      const gatewayRef = initRes?.payment?.gateway_ref || '';
+
+      // If backend is configured with MockPaymentGateway (non-Razorpay gateway_ref), confirm directly.
+      if (!gatewayRef.startsWith('order_')) {
+        const updated = await confirmBooking(bookingId);
+        if (mountedRef.current) {
+          setBooking(updated);
+          setPaymentStage('idle');
+          setActionLoading(false);
+        }
+        return;
+      }
+
+      const razorpayKeyId = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim();
+      if (!razorpayKeyId) {
+        throw new Error('Razorpay Key ID is missing. Set VITE_RAZORPAY_KEY_ID in frontend/.env.');
+      }
+
+      await ensureRazorpayLoaded();
+      if (typeof window.Razorpay !== 'function') {
+        throw new Error('Razorpay Checkout SDK did not initialize.');
+      }
+
+      const movieName = booking.movie_title || location.state?.movie?.title || 'CineBook Ticket Reservation';
+      const rzp = new window.Razorpay({
+        key: razorpayKeyId,
+        order_id: gatewayRef,
+        name: 'CineBook',
+        description: movieName,
+        prefill: user ? { name: user.name, email: user.email } : undefined,
+        theme: { color: '#8B5CF6' },
+        handler: async (rzpResponse) => {
+          if (!mountedRef.current) return;
+          setPaymentStage('verifying');
+          setStatusNote('Payment received! Verifying signature and confirming your seats...');
+          try {
+            await verifyRazorpayPayment({
+              razorpay_order_id: rzpResponse.razorpay_order_id,
+              razorpay_payment_id: rzpResponse.razorpay_payment_id,
+              razorpay_signature: rzpResponse.razorpay_signature,
+            });
+            await pollForWebhookConfirmation(rzpResponse.razorpay_payment_id);
+          } catch (verifyErr) {
+            if (mountedRef.current) {
+              setError(verifyErr.message);
+              setPaymentStage('idle');
+              setActionLoading(false);
+            }
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            if (!mountedRef.current) return;
+            setActionLoading(false);
+            setPaymentStage('idle');
+            setStatusNote('Payment window closed. Your seats remain held until the timer expires.');
+          },
+        },
+      });
+
+      rzp.on('payment.failed', (failureResp) => {
+        if (!mountedRef.current) return;
+        setActionLoading(false);
+        setPaymentStage('idle');
+        setError(failureResp?.error?.description || 'Payment failed in Razorpay. You can retry before the hold expires.');
+      });
+
+      rzp.open();
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err.message);
+        setPaymentStage('idle');
+        setActionLoading(false);
+      }
+      try {
+        const latest = await getBookingById(bookingId);
+        if (mountedRef.current) setBooking(latest);
+      } catch (_) {}
+    }
+  }
+
+  async function handleCancel() {
+    if (showTimeState !== 'upcoming') {
+      setError(
+        showTimeState === 'completed'
+          ? 'Cannot cancel booking for a completed show.'
+          : 'Cannot cancel booking after show has started.'
+      );
+      return;
+    }
+    setError('');
+    setStatusNote('');
     setActionLoading(true);
     try {
       const updated = await cancelBooking(bookingId);
       setBooking(updated);
+      clearIdempotencyKey(bookingId);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -84,8 +285,8 @@ export default function CheckoutPage() {
 
   if (loading && !booking) {
     return (
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-10">
-        <div className="h-72 cb-card animate-pulse" />
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-10">
+        <div className="h-80 rounded-lg cb-glass animate-pulse" />
       </main>
     );
   }
@@ -93,10 +294,8 @@ export default function CheckoutPage() {
   if (!booking) {
     return (
       <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-10 flex flex-col gap-4">
-        <div className="rounded-md bg-danger-container border border-danger/40 p-5 text-on-danger-container">
-          {error || 'Booking not found.'}
-        </div>
-        <Link to="/" className="font-label text-label-md text-primary hover:underline">
+        <Alert type="error">{error || 'Booking not found.'}</Alert>
+        <Link to="/movies" className="font-label text-label-md text-primary-soft hover:underline">
           Back to Movies
         </Link>
       </main>
@@ -105,6 +304,7 @@ export default function CheckoutPage() {
 
   const isPending = booking.status === 'PENDING';
   const isTimerZero = isPending && booking.expires_at && secondsLeft === 0;
+  const isUrgent = isPending && !isTimerZero && secondsLeft <= 60;
 
   const movieTitle = booking.movie_title || location.state?.movie?.title || 'Movie Ticket Reservation';
   const posterUrl = booking.movie_poster_url || location.state?.movie?.poster_url;
@@ -115,13 +315,27 @@ export default function CheckoutPage() {
     ? `${location.state.show.theatre_name}, ${location.state.show.city} · ${location.state.show.screen_name}`
     : '';
   const showStart = booking.show_start_time || location.state?.show?.start_time;
+  const showEnd = booking.show_end_time || location.state?.show?.end_time;
+  const showTimeState = (() => {
+    const now = Date.now();
+    const endMs = showEnd ? new Date(showEnd).getTime() : NaN;
+    const startMs = showStart ? new Date(showStart).getTime() : NaN;
+    if (!Number.isNaN(endMs) && endMs <= now) return 'completed';
+    if (!Number.isNaN(startMs) && startMs <= now) return 'started';
+    return 'upcoming';
+  })();
+  const canCancel = (booking.status === 'PENDING' || booking.status === 'CONFIRMED') && showTimeState === 'upcoming';
   const seatDetails = booking.seats && booking.seats.length > 0 ? booking.seats : location.state?.selectedSeats;
 
   return (
-    <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-10 flex flex-col gap-6">
+    <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 flex flex-col gap-6">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="font-headline text-headline-lg text-on-surface">Booking Details</h1>
+          <span className="font-label text-label-sm uppercase tracking-widest text-cyan">
+            Checkout & Reservation
+          </span>
+          <h1 className="font-headline text-headline-lg text-on-surface">Booking Summary</h1>
           <p className="font-mono text-body-sm text-on-surface-variant">
             Reference #{booking.id.slice(0, 8).toUpperCase()}
           </p>
@@ -131,44 +345,60 @@ export default function CheckoutPage() {
 
       {/* Live 5-Minute Hold Countdown Banner */}
       {isPending && !isTimerZero && (
-        <section className="rounded-md bg-warning-container border border-warning/40 p-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-headline-md text-on-warning-container" aria-hidden="true">
+        <GlassCard
+          className={`p-4 sm:p-5 flex items-center justify-between gap-4 border ${
+            isUrgent
+              ? 'bg-danger-container border-danger/40'
+              : 'bg-warning-container border-warning/35'
+          }`}
+        >
+          <div className="flex items-center gap-3.5">
+            <span
+              className={`material-symbols-outlined text-headline-md ${
+                isUrgent ? 'text-on-danger-container' : 'text-on-warning-container'
+              }`}
+              aria-hidden="true"
+            >
               timer
             </span>
             <div className="flex flex-col">
-              <span className="font-label text-label-lg text-on-warning-container">Seats held for 5 minutes</span>
-              <span className="font-body text-body-sm text-on-warning-container/90">
-                Complete confirmation before {new Date(booking.expires_at).toLocaleTimeString()}
+              <span
+                className={`font-label text-label-lg ${
+                  isUrgent ? 'text-on-danger-container' : 'text-on-warning-container'
+                }`}
+              >
+                Seats held for 5 minutes
+              </span>
+              <span className="font-body text-body-sm text-on-surface-variant">
+                Complete payment before {new Date(booking.expires_at).toLocaleTimeString([], { timeStyle: 'short' })} to keep your seats.
               </span>
             </div>
           </div>
-          <div className="px-4 py-2 rounded bg-surface/60 border border-warning/40">
-            <span className="font-mono text-mono-lg text-on-warning-container tabular-nums">
+          <div className="px-4 py-2 rounded-sm bg-bg-primary/70 border border-white/15">
+            <span
+              className={`font-mono text-mono-lg tabular-nums ${
+                isUrgent ? 'text-on-danger-container' : 'text-on-warning-container'
+              }`}
+            >
               {formatCountdown(secondsLeft)}
             </span>
           </div>
-        </section>
+        </GlassCard>
       )}
 
-      {/* Confirmed Banner */}
       {booking.status === 'CONFIRMED' && (
-        <section className="rounded-md bg-success-container border border-success/40 p-4 flex items-center gap-3">
-          <span className="material-symbols-outlined text-headline-md text-on-success-container" aria-hidden="true">
-            check_circle
-          </span>
+        <Alert type="success">
           <div className="flex flex-col">
-            <span className="font-label text-label-lg text-on-success-container">Booking confirmed!</span>
-            <span className="font-body text-body-sm text-on-success-container/90">
+            <strong className="font-label text-label-lg">Booking confirmed!</strong>
+            <span className="text-body-sm opacity-90">
               Your seats are locked and ready for showtime.
             </span>
           </div>
-        </section>
+        </Alert>
       )}
 
-      {/* Expired Banner */}
       {(booking.status === 'EXPIRED' || isTimerZero) && (
-        <section className="rounded-md bg-danger-container border border-danger/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <GlassCard className="p-4 sm:p-5 bg-danger-container border-danger/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <span className="material-symbols-outlined text-headline-md text-on-danger-container" aria-hidden="true">
               error
@@ -180,104 +410,163 @@ export default function CheckoutPage() {
               </span>
             </div>
           </div>
-          <Link to={`/shows/${booking.show_id}/seats`} className="cb-btn-secondary shrink-0">
-            Select Seats
-          </Link>
-        </section>
+          <Button as={Link} to={`/shows/${booking.show_id}/seats`} variant="secondary" size="sm">
+            Select Seats Again
+          </Button>
+        </GlassCard>
       )}
 
-      {error && (
-        <div className="rounded-md bg-danger-container border border-danger/40 p-4 font-body text-body-md text-on-danger-container">
-          {error}
-        </div>
-      )}
+      {statusNote && <Alert type="info">{statusNote}</Alert>}
+      {error && <Alert type="error">{error}</Alert>}
 
-      {/* Booking Summary Card */}
-      <section className="cb-card p-6 flex flex-col gap-5">
-        <div className="flex items-start justify-between gap-4 border-b border-outline-variant pb-4">
-          <div className="flex items-center gap-4">
-            <div className="w-14 shrink-0 aspect-[2/3] rounded overflow-hidden border border-outline-variant">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Movie, Theatre & Selected Seats */}
+        <GlassCard strong as="section" className="lg:col-span-7 p-6 flex flex-col gap-6">
+          <div className="flex items-start gap-4 pb-5 border-b border-white/10">
+            <div className="w-16 sm:w-20 shrink-0 aspect-[2/3] rounded-sm overflow-hidden border border-white/15">
               <MoviePoster title={movieTitle} language={language} posterUrl={posterUrl} compact />
             </div>
-            <div>
+            <div className="flex flex-col gap-1">
               <h2 className="font-headline text-title-lg text-on-surface">{movieTitle}</h2>
-              {theatreLine && (
-                <p className="font-body text-body-md text-on-surface-variant">{theatreLine}</p>
-              )}
+              {theatreLine && <p className="font-body text-body-md text-on-surface-variant">{theatreLine}</p>}
               {showStart && (
-                <p className="font-body text-body-sm text-on-surface-variant tabular-nums mt-0.5">
-                  Showtime: {new Date(showStart).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                <p className="font-mono text-body-sm text-cyan tabular-nums mt-1">
+                  {new Date(showStart).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                 </p>
               )}
             </div>
           </div>
-          <StatusBadge value={booking.status} />
-        </div>
 
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-body-md">
-          <div className="sm:col-span-2">
-            <dt className="font-label text-label-sm text-on-surface-variant uppercase">Seats</dt>
-            <dd className="mt-2 flex flex-wrap gap-2">
-              {seatDetails && seatDetails.length > 0 ? (
-                seatDetails.map((s) => (
-                  <span
+          <div className="flex flex-col gap-3">
+            <span className="font-label text-label-sm uppercase tracking-wider text-on-surface-variant">
+              Selected Seats
+            </span>
+            {seatDetails && seatDetails.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                {seatDetails.map((s) => (
+                  <div
                     key={s.seat_id}
-                    className="inline-flex items-center gap-2 rounded bg-surface border border-outline-variant px-3 py-1.5 font-mono text-mono-sm text-on-surface"
+                    className="rounded-sm bg-white/[0.04] border border-white/10 px-4 py-2.5 flex items-center justify-between"
                   >
-                    <strong>{s.row_label}{s.seat_number}</strong>
-                    {s.seat_type && <span className="capitalize text-on-surface-variant">({s.seat_type})</span>}
-                    {s.price !== undefined && <span className="text-on-surface-variant">₹{s.price}</span>}
-                  </span>
-                ))
-              ) : (
-                <span className="font-mono text-title-md text-on-surface">{booking.seat_ids?.length || 0} Seat(s)</span>
-              )}
-            </dd>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono text-label-lg text-on-surface">
+                        {s.row_label}{s.seat_number}
+                      </span>
+                      {s.seat_type && (
+                        <span className="rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-0.5 font-label text-label-sm text-on-surface-variant capitalize">
+                          {s.seat_type}
+                        </span>
+                      )}
+                    </div>
+                    {s.price !== undefined && (
+                      <span className="font-mono text-label-md text-on-surface tabular-nums">
+                        ₹{Number(s.price).toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="font-mono text-title-md text-on-surface">
+                {booking.seat_ids?.length || 0} Seat(s)
+              </p>
+            )}
           </div>
-          <div>
-            <dt className="font-label text-label-sm text-on-surface-variant uppercase">Total Amount</dt>
-            <dd className="font-headline text-headline-md text-on-surface tabular-nums mt-1">
-              ₹{Number(booking.total_amount).toLocaleString('en-IN')}
-            </dd>
-          </div>
-          <div>
-            <dt className="font-label text-label-sm text-on-surface-variant uppercase">Booked On</dt>
-            <dd className="font-body text-body-md text-on-surface-variant mt-1">
-              {new Date(booking.created_at).toLocaleString()}
-            </dd>
-          </div>
-        </dl>
+        </GlassCard>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-outline-variant">
-          <Link to="/bookings" className="font-label text-label-md text-on-surface-variant hover:text-on-surface">
-            View All My Bookings
-          </Link>
+        {/* Right: Price Breakdown & Confirmation Actions */}
+        <GlassCard strong as="section" className="lg:col-span-5 p-6 flex flex-col gap-5">
+          <h2 className="font-headline text-title-lg text-on-surface">Price Breakdown</h2>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {(booking.status === 'PENDING' || booking.status === 'CONFIRMED') && (
-              <button
-                type="button"
+          <dl className="flex flex-col gap-3 text-body-md">
+            <div className="flex items-center justify-between">
+              <dt className="text-on-surface-variant">
+                Tickets ({seatDetails?.length || booking.seat_ids?.length || 0})
+              </dt>
+              <dd className="font-mono text-on-surface tabular-nums">
+                ₹{Number(booking.total_amount).toLocaleString('en-IN')}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-on-surface-variant">Booking Status</dt>
+              <dd>
+                <StatusBadge value={booking.status} />
+              </dd>
+            </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-on-surface-variant">Booked On</dt>
+              <dd className="font-body text-body-sm text-on-surface-variant tabular-nums">
+                {new Date(booking.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+              </dd>
+            </div>
+            <div className="pt-4 border-t border-white/10 flex items-center justify-between">
+              <dt className="font-label text-label-lg text-on-surface">Total Payable</dt>
+              <dd className="font-headline text-headline-md text-cyan tabular-nums">
+                ₹{Number(booking.total_amount).toLocaleString('en-IN')}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="flex flex-col gap-2.5 pt-2">
+            {isPending && paymentStage === 'awaiting_webhook' && (
+              <Button
+                size="lg"
+                variant="secondary"
+                loading={actionLoading}
+                disabled={actionLoading}
+                onClick={handleRefreshStatus}
+                className="w-full"
+              >
+                <span className="material-symbols-outlined text-[19px]" aria-hidden="true">refresh</span>
+                <span>Refresh Booking Status</span>
+              </Button>
+            )}
+
+            {isPending && paymentStage !== 'awaiting_webhook' && (
+              <Button
+                size="lg"
+                loading={actionLoading}
+                disabled={actionLoading || isTimerZero || showTimeState !== 'upcoming'}
+                onClick={handleConfirm}
+                className="w-full"
+              >
+                <span className="material-symbols-outlined text-[19px]" aria-hidden="true">lock</span>
+                <span>
+                  {paymentStage === 'opening'
+                    ? 'Opening Razorpay...'
+                    : paymentStage === 'verifying'
+                    ? 'Confirming Booking...'
+                    : 'Pay & Confirm Booking'}
+                </span>
+              </Button>
+            )}
+
+            {canCancel && (
+              <Button
+                variant="danger"
+                size="md"
                 disabled={actionLoading}
                 onClick={handleCancel}
-                className="rounded bg-surface-container-high hover:bg-danger-container border border-outline-variant hover:border-danger/40 text-on-surface hover:text-on-danger-container px-5 py-2.5 font-label text-label-md transition-colors duration-state-change disabled:opacity-50"
+                className="w-full"
               >
                 Cancel Booking
-              </button>
+              </Button>
             )}
 
-            {isPending && (
-              <button
-                type="button"
-                disabled={actionLoading}
-                onClick={handleConfirm}
-                className="cb-btn-primary px-6"
-              >
-                {actionLoading ? 'Processing...' : 'Confirm Booking'}
-              </button>
+            {(booking.status === 'PENDING' || booking.status === 'CONFIRMED') && showTimeState !== 'upcoming' && (
+              <p className="rounded-sm bg-white/[0.04] border border-white/10 px-3.5 py-2.5 text-center font-body text-body-sm text-on-surface-variant">
+                {showTimeState === 'completed'
+                  ? 'Show completed — cancellation is no longer available.'
+                  : 'Show already started — cancellation is no longer available.'}
+              </p>
             )}
+
+            <Button as={Link} to="/bookings" variant="ghost" size="sm" className="w-full mt-1">
+              View All My Bookings
+            </Button>
           </div>
-        </div>
-      </section>
+        </GlassCard>
+      </div>
     </main>
   );
 }

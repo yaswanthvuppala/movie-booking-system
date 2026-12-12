@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <body style="font-family:sans-serif;max-width:480px;margin:40px auto">
+    <h3>CineBook Razorpay Test Checkout</h3>
+    <input id="key" placeholder="rzp_test_..." style="width:100%;margin-bottom:8px;padding:8px" />
+    <input id="order" placeholder="order_..." style="width:100%;margin-bottom:8px;padding:8px" />
+    <button id="pay" style="padding:10px 16px">Pay with Razorpay</button>
+    <pre id="out" style="background:#111;color:#0f0;padding:12px;margin-top:12px"></pre>
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <script>
+      document.getElementById("pay").onclick = () => {
+        new Razorpay({
+          key: document.getElementById("key").value.trim(),
+          order_id: document.getElementById("order").value.trim(),
+          name: "CineBook Test",
+          handler: (res) => {
+            document.getElementById("out").textContent = JSON.stringify(res, null, 2);
+          }
+        }).open();
+      };
+    </script>
+  </body>
+</html>

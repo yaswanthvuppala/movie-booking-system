@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"movie-booking-system/internal/domain"
 )
 
@@ -140,14 +142,15 @@ func TestRazorpayGateway_InitiateCharge(t *testing.T) {
 }
 
 func TestRazorpayGateway_Refund(t *testing.T) {
-	t.Run("sends POST refund with basic auth and amount in paise", func(t *testing.T) {
-		var gotMethod, gotPath, gotUser, gotPass string
+	t.Run("sends POST refund with basic auth, idempotency header, and amount in paise", func(t *testing.T) {
+		var gotMethod, gotPath, gotUser, gotPass, gotIdemHeader string
 		var gotBody map[string]any
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotMethod = r.Method
 			gotPath = r.URL.Path
 			gotUser, gotPass, _ = r.BasicAuth()
+			gotIdemHeader = r.Header.Get("X-Refund-Idempotency")
 
 			raw, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -163,8 +166,10 @@ func TestRazorpayGateway_Refund(t *testing.T) {
 		}))
 		defer srv.Close()
 
+		paymentID := uuid.New()
 		gw := newRazorpayGatewayWithClient("rzp_test_key", "rzp_test_secret", "", srv.URL, srv.Client())
 		resp, err := gw.Refund(context.Background(), domain.RefundRequest{
+			PaymentID:  paymentID,
 			GatewayRef: "pay_ABC123",
 			Amount:     350,
 			Reason:     "seat_lock_expired_mid_payment",
@@ -178,6 +183,9 @@ func TestRazorpayGateway_Refund(t *testing.T) {
 		}
 		if gotUser != "rzp_test_key" || gotPass != "rzp_test_secret" {
 			t.Fatalf("unexpected basic auth credentials: %q / %q", gotUser, gotPass)
+		}
+		if gotIdemHeader != paymentID.String() {
+			t.Fatalf("expected X-Refund-Idempotency %q, got %q", paymentID.String(), gotIdemHeader)
 		}
 		if gotBody["amount"] != float64(35000) {
 			t.Fatalf("expected amount 35000 paise, got %v", gotBody["amount"])
@@ -246,5 +254,40 @@ func TestRazorpayGateway_VerifyWebhookSignature(t *testing.T) {
 	noSecretGw := NewRazorpayGateway("rzp_test_key", "rzp_test_secret", "")
 	if noSecretGw.VerifyWebhookSignature(rawBody, validHex) {
 		t.Fatal("expected empty webhook secret to fail verification")
+	}
+}
+
+func TestRazorpayGateway_VerifyCheckoutSignature(t *testing.T) {
+	const keySecret = "rzp_test_key_secret"
+	gw := NewRazorpayGateway("rzp_test_key", keySecret, "")
+
+	const orderID = "order_Test123"
+	const paymentID = "pay_Test456"
+	mac := hmac.New(sha256.New, []byte(keySecret))
+	mac.Write([]byte(orderID + "|" + paymentID))
+	validSig := hex.EncodeToString(mac.Sum(nil))
+
+	if !gw.VerifyCheckoutSignature(orderID, paymentID, validSig) {
+		t.Fatal("expected valid checkout signature to verify")
+	}
+	if !gw.VerifyCheckoutSignature(" "+orderID+" ", paymentID, strings.ToUpper(validSig)) {
+		t.Fatal("expected uppercase/trimmed checkout signature to verify")
+	}
+	if gw.VerifyCheckoutSignature("order_Tampered", paymentID, validSig) {
+		t.Fatal("expected tampered orderID to fail verification")
+	}
+	if gw.VerifyCheckoutSignature(orderID, "pay_Tampered", validSig) {
+		t.Fatal("expected tampered paymentID to fail verification")
+	}
+	if gw.VerifyCheckoutSignature(orderID, paymentID, "deadbeef") {
+		t.Fatal("expected invalid signature to fail verification")
+	}
+	if gw.VerifyCheckoutSignature("", paymentID, validSig) || gw.VerifyCheckoutSignature(orderID, "", validSig) || gw.VerifyCheckoutSignature(orderID, paymentID, "") {
+		t.Fatal("expected empty fields to fail verification")
+	}
+
+	noSecretGw := NewRazorpayGateway("rzp_test_key", "", "")
+	if noSecretGw.VerifyCheckoutSignature(orderID, paymentID, validSig) {
+		t.Fatal("expected empty key secret to fail verification")
 	}
 }
