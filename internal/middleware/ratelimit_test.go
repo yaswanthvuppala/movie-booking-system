@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -163,10 +163,10 @@ func TestRateLimit_EnforcesLimitAndSetsRetryAfter(t *testing.T) {
 
 func TestRateLimit_FailOpenOnNilOrError(t *testing.T) {
 	var buf bytes.Buffer
-	origOut := log.Writer()
-	log.SetOutput(&buf)
+	origLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	t.Cleanup(func() {
-		log.SetOutput(origOut)
+		slog.SetDefault(origLogger)
 	})
 
 	nextCalled := 0
@@ -194,7 +194,7 @@ func TestRateLimit_FailOpenOnNilOrError(t *testing.T) {
 	}
 
 	logged := buf.String()
-	if !strings.Contains(logged, "warning: rate limiter error") || !strings.Contains(logged, "failing open") {
+	if !strings.Contains(logged, "rate limiter error") || !strings.Contains(logged, "failing open") {
 		t.Fatalf("expected fail-open warning log, got %q", logged)
 	}
 }

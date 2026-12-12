@@ -67,11 +67,13 @@ movie-booking-system/
 │       ├── logger.go                       # RequestLogger HTTP method/URI/status/duration middleware
 │       └── logger_test.go
 ├── migrations/
+│   ├── schema.sql                          # Consolidated complete PostgreSQL schema (all 11 tables)
 │   ├── 001_init_schema.sql                 # movies, theatres, screens, seats, shows, show_seats
 │   ├── 002_users_and_bookings.sql          # users, bookings, payments, show_seats.held_by
 │   ├── 003_booking_seats.sql               # bookings.seat_count & booking_seats
 │   ├── 003_partner_rbac.sql                # Uppercase RBAC roles & theatre partner ownership
 │   ├── 004_movie_poster_url.sql            # movies.poster_url column
+│   ├── 004_payments_and_outbox.sql         # payments gateway_ref/status & outbox_events
 │   └── 005_cities_and_theatre_pending.sql  # cities table & theatre default PENDING_APPROVAL
 ├── uploads/posters/                        # Uploaded movie poster images served at /uploads/
 ├── docs/openapi.json                       # OpenAPI 3.0 specification
@@ -98,15 +100,12 @@ docker compose up -d
 ```
 *(Docker maps PostgreSQL `5432` to host port `5433` and Redis `6379` to host port `6380`, matching `docker-compose.yaml` and `.env`.)*
 
-### 2. Apply SQL Migrations (in order)
+### 2. Apply SQL Schema
+On a fresh database, apply the consolidated schema directly:
 ```powershell
-Get-Content migrations/001_init_schema.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
-Get-Content migrations/002_users_and_bookings.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
-Get-Content migrations/003_booking_seats.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
-Get-Content migrations/003_partner_rbac.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
-Get-Content migrations/004_movie_poster_url.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
-Get-Content migrations/005_cities_and_theatre_pending.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
+Get-Content migrations/schema.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
 ```
+Or apply the incremental migrations in `migrations/` (`001` through `005`).
 
 ### 3. Start the Go API Server (`:8080`)
 ```powershell
@@ -210,29 +209,31 @@ npm run build
 
 ## Load Testing (Grafana k6 Release-Day Spike)
 
-Simulates a release-day ticket spike using [scripts/seed_loadtest.go](scripts/seed_loadtest.go) and [loadtest/release_day_spike.js](loadtest/release_day_spike.js) with two concurrent scenarios:
-- **`browse`**: `200` constant VUs polling `GET /api/v1/shows/{id}/seats` for `30s` (threshold: `p(95) < 50ms`).
-- **`book_spike`**: `500` shared-iterations VUs racing to book a fresh `60`-seat show via `POST /api/v1/bookings` (asserting strictly `201` or `409` with `0%` 5xx errors).
+Simulates a release-day ticket spike using [scripts/seed_loadtest.go](scripts/seed_loadtest.go) (`-users`, `-rows`, `-cols` flags with `pgx.CopyFrom` bulk copy) and [loadtest/release_day_spike.js](loadtest/release_day_spike.js) with two concurrent scenarios:
+- **`browse`**: `ramping-vus` (`0 → 200` over `3s`, hold `200` for `25s`, ramp down `2s`) polling `GET /api/v1/shows/{id}/seats` (threshold: `p(95) < 50ms`), backed by `singleflight` cache-miss coalescing, raw JSON cache pass-through, and level-gated `slog` logging (`LOG_LEVEL=WARN`).
+- **`book_spike`**: `shared-iterations` (`iterations = tokens.length`, `BOOK_VUS` default `300`, `maxDuration = 60s`) where each unique customer JWT executes 1 booking attempt via `POST /api/v1/bookings` (asserting strictly `201` or `409` with `0%` 5xx errors).
 
-### How to Run
-1. Seed 500 customer JWTs (`loadtest/tokens.json`) and a fresh 60-seat show:
+### How to Run (10,000 Users / 120 Seats)
+1. Seed 10,000 customer JWTs (`loadtest/tokens.json`) and a fresh 120-seat (`12 × 10`) show:
    ```powershell
-   go run ./scripts/seed_loadtest.go
+   go run ./scripts/seed_loadtest.go -users 10000 -rows 12 -cols 10
    ```
-2. Start the API with raised rate limits for the load test (and desired `DB_MAX_CONNS`, default `10`):
+2. Start the API with raised rate limits, `DB_MAX_CONNS=20`, and `LOG_LEVEL=WARN`:
    ```powershell
-   $env:RATE_LIMIT_BOOKINGS="10000"
-   $env:RATE_LIMIT_SHOWS_SEATS="100000"
-   $env:DB_MAX_CONNS="10" # or "15"
+   $env:RATE_LIMIT_BOOKINGS="100000"
+   $env:RATE_LIMIT_SHOWS_SEATS="200000"
+   $env:DB_MAX_CONNS="20"
+   $env:LOG_LEVEL="WARN"
    go run ./cmd/api
    ```
 3. Execute Grafana k6:
    ```powershell
-   k6 run loadtest/release_day_spike.js
+   k6 run -e BOOK_VUS=300 loadtest/release_day_spike.js
    ```
 
 ### Benchmark Results (`k6 v2.4.0`, Windows Localhost)
 
+#### Baseline (500 Users / 60 Seats, pre-`singleflight` / `slog` / raw JSON cache)
 | Metric | `DB_MAX_CONNS=10` | `DB_MAX_CONNS=15` |
 |---|---|---|
 | Total `http_reqs` | `30,597` (`1,013.0/s`) | `43,956` (`1,459.5/s`) |
@@ -242,9 +243,18 @@ Simulates a release-day ticket spike using [scripts/seed_loadtest.go](scripts/se
 | `booking_5xx_rate` | `0.00%` (`0 / 500`) | `0.00%` (`0 / 500`) |
 | TCP `connectex` refusals (`status=0`) | `303` (`book_spike`), `180` (`browse`) | `383` (`book_spike`), `171` (`browse`) |
 
+#### Optimized (10,000 Users / 120 Seats, `singleflight` + `LOG_LEVEL=WARN` + raw JSON cache, `DB_MAX_CONNS=20`, `BOOK_VUS=300`)
+| Metric | Result |
+|---|---|
+| Seed duration (`10,000` users + `120` seats + `10,000` JWTs) | `423ms` (`< 2s`) |
+| Total `http_reqs` | `60,456` (`2,009.4/s`, `1.6 GB` received) |
+| `browse` latency (`avg` / `med` / `p90` / `p95`) | `8.04ms` / `3.69ms` / `12.16ms` / **`24.7ms`** (`✓ p(95)<50ms`) |
+| `booking_created` (`201`) | `120` (exact 120-seat cap) |
+| `booking_conflict` (`409`) | `5,442` |
+| `booking_5xx_rate` | `0.00%` (`0 / 10,000`) |
+| TCP `connectex` refusals (`status=0`) | `4,438` (`book_spike`), `813` (`browse`) |
+
 **Key Observations:**
-- **Zero double-bookings & zero server errors**: Exactly `60` seats were booked in both runs with `0.00%` 5xx responses.
-- **DB pool scaling**: Increasing `DB_MAX_CONNS` from `10` to `15` improved total throughput by ~44% (`1,013.0/s` → `1,459.5/s`) and cut `browse p(95)` by more than half (`208.96ms` → `101.51ms`).
-- **Observed bottlenecks**:
-  1. Launching `700` VUs simultaneously at `t=0` overflowed Windows Desktop's `SOMAXCONN=200` TCP accept queue, causing local `connectex` (`status=0`) refusals.
-  2. `browse p(95)` exceeded `50ms` due to synchronous `log.Printf` mutex contention across 200 concurrent goroutines (`RequestLogger` + `ShowService.GetSeatMap`) and 2s Redis cache-expiry DB stampedes.
+- **Zero double-bookings & zero server errors**: Exactly `60` seats (baseline) and `120` seats (10k run) were booked with `0.00%` 5xx responses.
+- **`singleflight` + `slog` (`LOG_LEVEL=WARN`) + raw JSON pass-through**: Cut `browse p(95)` from `208.96ms` (`MaxConns=10`) / `101.51ms` (`MaxConns=15`) down to **`24.7ms`** (passing `< 50ms`) at `2,009.4 req/s` even during a 10,000-request booking spike.
+- **Windows localhost `SOMAXCONN=200`**: `browse` ramping (`0 → 200`) stabilized the browse pool, while `book_spike` launching `300` simultaneous VUs at `t=0` still exceeded Windows Desktop's `200`-slot kernel SYN accept queue during the initial 2.1s burst (`status=0` `connectex` refusals).

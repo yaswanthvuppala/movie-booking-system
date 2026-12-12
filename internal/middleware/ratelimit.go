@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -148,7 +148,7 @@ func RateLimitWithStore(
 
 			key := buildRateLimitKey(cleanScope, r)
 			if store == nil {
-				log.Printf("warning: rate limiter store is nil for %s; failing open", key)
+				slog.Warn("rate limiter store is nil; failing open", "key", key)
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -158,7 +158,7 @@ func RateLimitWithStore(
 			cancel()
 
 			if err != nil {
-				log.Printf("warning: rate limiter error for %s (%v); failing open", key, err)
+				slog.Warn("rate limiter error; failing open", "key", key, "error", err)
 				next.ServeHTTP(w, r)
 				return
 			}

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}
+	initLogger(cfg.LogLevel)
 
 	pool, err := database.ConnectDB(cfg)
 	if err != nil {
@@ -212,4 +215,19 @@ func main() {
 	relayWg.Wait()
 	paymentService.WaitPendingRefunds()
 	log.Println("server stopped")
+}
+
+func initLogger(levelStr string) {
+	var lvl slog.Level
+	switch strings.ToUpper(strings.TrimSpace(levelStr)) {
+	case "DEBUG":
+		lvl = slog.LevelDebug
+	case "WARN", "WARNING":
+		lvl = slog.LevelWarn
+	case "ERROR":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})))
 }

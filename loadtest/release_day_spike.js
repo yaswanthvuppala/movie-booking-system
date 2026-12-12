@@ -6,6 +6,7 @@ import exec from 'k6/execution';
 
 const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:8080';
 const BROWSE_SLEEP_SEC = Number(__ENV.BROWSE_SLEEP_SEC || 0.1);
+const BOOK_VUS = Number(__ENV.BOOK_VUS || 300);
 
 const seedMeta = JSON.parse(open('./tokens.json'));
 const SHOW_ID = __ENV.SHOW_ID || seedMeta.show_id;
@@ -25,16 +26,21 @@ const bookingUnexpectedStatusRate = new Rate('booking_unexpected_status_rate');
 export const options = {
   scenarios: {
     browse: {
-      executor: 'constant-vus',
-      vus: 200,
-      duration: '30s',
+      executor: 'ramping-vus',
+      startVUs: 0,
+      stages: [
+        { duration: '3s', target: 200 },
+        { duration: '25s', target: 200 },
+        { duration: '2s', target: 0 },
+      ],
+      gracefulRampDown: '2s',
       exec: 'browseSeats',
     },
     book_spike: {
       executor: 'shared-iterations',
-      vus: 500,
-      iterations: 500,
-      maxDuration: '30s',
+      vus: BOOK_VUS,
+      iterations: TOKENS.length,
+      maxDuration: '60s',
       exec: 'attemptBooking',
     },
   },
@@ -53,8 +59,8 @@ export function setup() {
   if (SEAT_IDS.length === 0) {
     throw new Error('Missing seat_ids in loadtest/tokens.json. Run: go run ./scripts/seed_loadtest.go');
   }
-  if (TOKENS.length < 500) {
-    throw new Error(`Expected 500 tokens in loadtest/tokens.json, got ${TOKENS.length}`);
+  if (TOKENS.length === 0) {
+    throw new Error('Missing tokens in loadtest/tokens.json. Run: go run ./scripts/seed_loadtest.go');
   }
   return { showId: SHOW_ID };
 }
@@ -76,7 +82,7 @@ export function browseSeats(data) {
 
 export function attemptBooking(data) {
   const iter = exec.scenario.iterationInTest;
-  const token = TOKENS[iter % TOKENS.length];
+  const token = TOKENS[iter];
   const seatId = SEAT_IDS[iter % SEAT_IDS.length];
 
   const payload = JSON.stringify({

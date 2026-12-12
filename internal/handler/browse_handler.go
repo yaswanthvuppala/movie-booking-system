@@ -74,7 +74,7 @@ func (h *BrowseHandler) ListShowSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seats, err := h.showService.GetSeatMap(r.Context(), showID)
+	seatsJSON, err := h.showService.GetSeatMapJSON(r.Context(), showID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "show not found")
@@ -84,5 +84,9 @@ func (h *BrowseHandler) ListShowSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"seats": seats})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"seats":`))
+	_, _ = w.Write(seatsJSON)
+	_, _ = w.Write([]byte(`}`))
 }

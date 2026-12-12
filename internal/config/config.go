@@ -5,6 +5,7 @@ import (
     "fmt"
     "os"
     "strconv"
+    "strings"
 
     "github.com/joho/godotenv"
 )
@@ -33,6 +34,7 @@ type Config struct {
     RateLimitBookings   int
     RateLimitShowsSeats int
     DBMaxConns          int
+    LogLevel            string
 }
 
 func LoadConfig() (*Config, error) {
@@ -62,6 +64,10 @@ func LoadConfig() (*Config, error) {
         RateLimitBookings:     parsePositiveIntEnv("RATE_LIMIT_BOOKINGS", 5),
         RateLimitShowsSeats:   parsePositiveIntEnv("RATE_LIMIT_SHOWS_SEATS", 60),
         DBMaxConns:            parsePositiveIntEnv("DB_MAX_CONNS", 10),
+        LogLevel:              strings.ToUpper(strings.TrimSpace(os.Getenv("LOG_LEVEL"))),
+    }
+    if cfg.LogLevel == "" {
+        cfg.LogLevel = "INFO"
     }
 
     if cfg.WebhookSecret == "" {
