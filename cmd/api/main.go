@@ -95,6 +95,8 @@ func main() {
 	withRole := func(role domain.Role, h http.HandlerFunc) http.Handler {
 		return requireAuth(middleware.RequireRoles(role)(h))
 	}
+	bookingsRateLimit := middleware.RateLimit(rdb, "bookings", 5, time.Minute)
+	seatsRateLimit := middleware.RateLimit(rdb, "shows_seats", 60, time.Minute)
 
 	mux := http.NewServeMux()
 
@@ -134,7 +136,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/cities", browseHandler.ListCities)
 	mux.HandleFunc("GET /api/v1/movies", browseHandler.ListMovies)
 	mux.HandleFunc("GET /api/v1/movies/{id}/shows", browseHandler.ListMovieShows)
-	mux.HandleFunc("GET /api/v1/shows/{id}/seats", browseHandler.ListShowSeats)
+	mux.Handle("GET /api/v1/shows/{id}/seats", seatsRateLimit(http.HandlerFunc(browseHandler.ListShowSeats)))
 
 	// Authenticated profile routes (all roles)
 	mux.Handle("GET /api/v1/profile", requireAuth(http.HandlerFunc(authHandler.GetProfile)))
@@ -142,7 +144,7 @@ func main() {
 
 	// Customer booking routes (/api/v1/...)
 	mux.Handle("GET /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.ListBookings))
-	mux.Handle("POST /api/v1/bookings", withRole(domain.RoleCustomer, bookingHandler.CreateBooking))
+	mux.Handle("POST /api/v1/bookings", requireAuth(middleware.RequireRoles(domain.RoleCustomer)(bookingsRateLimit(http.HandlerFunc(bookingHandler.CreateBooking)))))
 	mux.Handle("GET /api/v1/bookings/{id}", withRole(domain.RoleCustomer, bookingHandler.GetBookingByID))
 	mux.Handle("POST /api/v1/bookings/{id}/confirm", withRole(domain.RoleCustomer, bookingHandler.ConfirmBooking))
 	mux.Handle("POST /api/v1/bookings/{id}/payment", withRole(domain.RoleCustomer, paymentHandler.InitiatePayment))
