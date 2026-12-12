@@ -1,6 +1,8 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import Navbar from './components/Navbar';
+import Footer from './components/Footer';
+import LandingPage from './pages/LandingPage';
 import HomePage from './pages/HomePage';
 import AuthPage from './pages/AuthPage';
 import ShowtimesPage from './pages/ShowtimesPage';
@@ -30,12 +32,23 @@ function CustomerOrGuestOnly({ children }) {
 }
 
 export default function App() {
+  const location = useLocation();
+  const hideFooter = /^\/shows\/[^/]+\/seats$/.test(location.pathname);
+
   return (
     <div className="min-h-screen flex flex-col text-on-surface">
       <Navbar />
       <Routes>
         <Route
           path="/"
+          element={
+            <CustomerOrGuestOnly>
+              <LandingPage />
+            </CustomerOrGuestOnly>
+          }
+        />
+        <Route
+          path="/movies"
           element={
             <CustomerOrGuestOnly>
               <HomePage />
@@ -101,6 +114,7 @@ export default function App() {
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      {!hideFooter && <Footer />}
     </div>
   );
 }

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"movie-booking-system/internal/domain"
 )
 
@@ -113,7 +115,7 @@ func (g *RazorpayGateway) InitiateCharge(ctx context.Context, req domain.ChargeR
 	}
 
 	var orderResp razorpayOrderResponse
-	if err := g.doJSONRequest(ctx, http.MethodPost, "/v1/orders", payload, &orderResp); err != nil {
+	if err := g.doJSONRequest(ctx, http.MethodPost, "/v1/orders", payload, nil, &orderResp); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(orderResp.ID) == "" {
@@ -147,9 +149,16 @@ func (g *RazorpayGateway) Refund(ctx context.Context, req domain.RefundRequest) 
 		}
 	}
 
+	var extraHeaders map[string]string
+	if req.PaymentID != uuid.Nil {
+		extraHeaders = map[string]string{
+			"X-Refund-Idempotency": req.PaymentID.String(),
+		}
+	}
+
 	endpoint := fmt.Sprintf("/v1/payments/%s/refund", url.PathEscape(paymentID))
 	var refundResp razorpayRefundResponse
-	if err := g.doJSONRequest(ctx, http.MethodPost, endpoint, body, &refundResp); err != nil {
+	if err := g.doJSONRequest(ctx, http.MethodPost, endpoint, body, extraHeaders, &refundResp); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(refundResp.ID) == "" {
@@ -186,6 +195,7 @@ func (g *RazorpayGateway) doJSONRequest(
 	ctx context.Context,
 	method, endpoint string,
 	reqBody any,
+	extraHeaders map[string]string,
 	respOut any,
 ) error {
 	if err := ctx.Err(); err != nil {
@@ -212,6 +222,9 @@ func (g *RazorpayGateway) doJSONRequest(
 	httpReq.Header.Set("Accept", "application/json")
 	if reqBody != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range extraHeaders {
+		httpReq.Header.Set(k, v)
 	}
 
 	resp, err := g.client.Do(httpReq)

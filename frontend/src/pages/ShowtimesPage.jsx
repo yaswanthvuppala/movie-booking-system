@@ -3,6 +3,9 @@ import { Link, useParams } from 'react-router-dom';
 import { getMovies, getMovieShows } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import MoviePoster from '../components/MoviePoster';
+import GlassCard from '../components/ui/GlassCard';
+import Button from '../components/ui/Button';
+import Alert from '../components/ui/Alert';
 
 function toLocalDateKey(input) {
   const d = input instanceof Date ? input : new Date(input);
@@ -49,10 +52,11 @@ export default function ShowtimesPage() {
         if (active) setLoading(false);
       });
 
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [movieId, city]);
 
-  // Build 4-day default window from starting date (today, or earliest upcoming show if none in next 4 days)
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const todayKey = toLocalDateKey(todayStart);
@@ -95,7 +99,6 @@ export default function ShowtimesPage() {
     return key === dateFilter;
   });
 
-  // Group filtered shows by theatre_id, then by screen_id
   const theatresMap = new Map();
   filteredShows.forEach((show) => {
     if (!theatresMap.has(show.theatre_id)) {
@@ -123,7 +126,7 @@ export default function ShowtimesPage() {
   function formatTimeRange(startIso, endIso) {
     const fmt = (iso) =>
       new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-    return `${fmt(startIso)} - ${fmt(endIso)}`;
+    return `${fmt(startIso)} – ${fmt(endIso)}`;
   }
 
   function formatDate(iso) {
@@ -138,56 +141,78 @@ export default function ShowtimesPage() {
   }
 
   return (
-    <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-8">
+    <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 flex flex-col gap-8">
       <div className="flex items-center gap-2 text-on-surface-variant">
-        <Link to="/" className="inline-flex items-center gap-1.5 hover:text-on-surface transition-colors duration-state-change font-label text-label-md">
-          <span className="material-symbols-outlined text-body-lg" aria-hidden="true">arrow_back</span>
+        <Link
+          to="/movies"
+          className="inline-flex items-center gap-1.5 hover:text-on-surface transition-colors duration-state-change font-label text-label-md"
+        >
+          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+            arrow_back
+          </span>
           <span>Back to Movies</span>
         </Link>
         <span>/</span>
-        <span className="font-body text-body-md text-on-surface">{movie?.title || 'Showtimes'}</span>
+        <span className="font-body text-body-md text-on-surface truncate">{movie?.title || 'Showtimes'}</span>
       </div>
 
+      {/* Movie Header Card */}
       {movie && (
-        <section className="cb-card p-6 flex flex-col md:flex-row gap-6 items-start">
-          <div className="w-32 sm:w-40 shrink-0 aspect-[2/3] rounded overflow-hidden border border-outline-variant">
+        <GlassCard strong as="section" className="relative overflow-hidden p-6 sm:p-8 flex flex-col md:flex-row gap-6 sm:gap-8 items-start">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-primary/20 blur-[100px]"
+          />
+          <div className="relative z-10 w-32 sm:w-44 shrink-0 aspect-[2/3] rounded-md overflow-hidden border border-white/15 shadow-glass">
             <MoviePoster title={movie.title} language={movie.language} posterUrl={movie.poster_url} />
           </div>
-          <div className="flex-1 flex flex-col gap-3">
+          <div className="relative z-10 flex-1 flex flex-col gap-3.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-surface-container-high border border-outline-variant text-on-surface px-3 py-1 font-label text-label-sm">
+              <span className="rounded-full bg-primary-container border border-primary/35 text-on-primary-container px-3 py-1 font-label text-label-sm">
                 {movie.language}
               </span>
-              <span className="rounded-full bg-surface-container-high border border-outline-variant text-on-surface-variant px-3 py-1 font-label text-label-sm tabular-nums">
+              <span className="rounded-full bg-white/[0.06] border border-white/10 text-on-surface-variant px-3 py-1 font-mono text-label-sm tabular-nums">
                 {movie.duration_minutes} min
               </span>
               {movie.release_date && (
-                <span className="rounded-full bg-surface-container-high border border-outline-variant text-on-surface-variant px-3 py-1 font-label text-label-sm tabular-nums">
+                <span className="rounded-full bg-white/[0.06] border border-white/10 text-on-surface-variant px-3 py-1 font-mono text-label-sm tabular-nums">
                   Released {movie.release_date.slice(0, 10)}
                 </span>
               )}
+              {movie.rating && (
+                <span className="rounded-full bg-cyan/10 border border-cyan/30 text-cyan px-3 py-1 font-mono text-label-sm">
+                  {movie.rating}
+                </span>
+              )}
             </div>
-            <h1 className="font-headline text-headline-lg text-on-surface">{movie.title}</h1>
+            <h1 className="font-display text-display-lg-mobile sm:text-headline-lg text-on-surface">{movie.title}</h1>
             {movie.description && (
-              <p className="font-body text-body-lg text-on-surface-variant max-w-prose">{movie.description}</p>
+              <p className="font-body text-body-lg text-on-surface-variant max-w-prose leading-relaxed">
+                {movie.description}
+              </p>
             )}
           </div>
-        </section>
+        </GlassCard>
       )}
 
       {/* City & Date Filters */}
-      <section className="cb-card p-4 flex flex-col gap-4">
+      <GlassCard as="section" aria-label="Showtime filters" className="p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-label text-label-md text-on-surface-variant mr-1">City:</span>
+          <span className="font-label text-label-md text-on-surface-variant mr-1 inline-flex items-center gap-1">
+            <span className="material-symbols-outlined text-[16px] text-cyan" aria-hidden="true">
+              location_on
+            </span>
+            City:
+          </span>
           {cityOptions.map((c) => (
             <button
               key={c}
               type="button"
               onClick={() => setCity(c)}
-              className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-colors duration-state-change ${
+              className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
                 city === c
-                  ? 'bg-primary text-on-primary'
-                  : 'bg-surface border border-outline-variant text-on-surface-variant hover:text-on-surface'
+                  ? 'bg-primary text-on-primary shadow-violet-glow border border-primary-soft/30'
+                  : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
               }`}
             >
               {c === 'All' ? 'All Cities' : c}
@@ -195,17 +220,20 @@ export default function ShowtimesPage() {
           ))}
         </div>
 
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-3 border-t border-outline-variant">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-4 border-t border-white/10">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-label text-label-md text-on-surface-variant mr-1">Date:</span>
 
             <button
               type="button"
-              onClick={() => { setDateFilter('4days'); setCustomDate(''); }}
-              className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-colors duration-state-change ${
+              onClick={() => {
+                setDateFilter('4days');
+                setCustomDate('');
+              }}
+              className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
                 dateFilter === '4days'
-                  ? 'bg-primary text-on-primary'
-                  : 'bg-surface border border-outline-variant text-on-surface-variant hover:text-on-surface'
+                  ? 'bg-primary text-on-primary shadow-violet-glow'
+                  : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface'
               }`}
             >
               Next 4 Days
@@ -218,13 +246,16 @@ export default function ShowtimesPage() {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => { setDateFilter(key); setCustomDate(''); }}
-                  className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-colors duration-state-change inline-flex items-center gap-1.5 ${
+                  onClick={() => {
+                    setDateFilter(key);
+                    setCustomDate('');
+                  }}
+                  className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change inline-flex items-center gap-1.5 ${
                     dateFilter === key
-                      ? 'bg-primary text-on-primary'
+                      ? 'bg-primary text-on-primary shadow-violet-glow'
                       : count > 0
-                      ? 'bg-surface border border-outline-variant text-on-surface hover:border-primary/60'
-                      : 'bg-surface/60 border border-outline-variant/60 text-on-surface-variant opacity-60 hover:opacity-100'
+                      ? 'bg-white/[0.05] border border-white/15 text-on-surface hover:border-cyan/50'
+                      : 'bg-white/[0.02] border border-white/5 text-on-surface-variant opacity-55 hover:opacity-100'
                   }`}
                 >
                   <span>{formatDayPillLabel(d)}</span>
@@ -236,11 +267,14 @@ export default function ShowtimesPage() {
             {hasMoreDates && (
               <button
                 type="button"
-                onClick={() => { setDateFilter('all'); setCustomDate(''); }}
-                className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-colors duration-state-change ${
+                onClick={() => {
+                  setDateFilter('all');
+                  setCustomDate('');
+                }}
+                className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
                   dateFilter === 'all'
-                    ? 'bg-primary text-on-primary'
-                    : 'bg-surface border border-outline-variant text-on-surface-variant hover:text-on-surface'
+                    ? 'bg-primary text-on-primary shadow-violet-glow'
+                    : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 All Upcoming ({effectiveShows.length})
@@ -250,7 +284,7 @@ export default function ShowtimesPage() {
 
           {hasMoreDates && (
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="rounded-full bg-primary-container/70 border border-primary/40 text-on-primary-container px-2.5 py-1 font-label text-label-sm">
+              <span className="rounded-full bg-primary-container border border-primary/35 text-on-primary-container px-2.5 py-1 font-label text-label-sm">
                 +{extraDateKeys.length} more {extraDateKeys.length === 1 ? 'date' : 'dates'}
               </span>
               <label className="flex items-center gap-2">
@@ -264,65 +298,68 @@ export default function ShowtimesPage() {
                     setCustomDate(val);
                     setDateFilter(val || '4days');
                   }}
-                  className="rounded bg-surface border border-outline-variant text-on-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                  className="rounded-sm bg-bg-secondary/90 border border-white/15 text-on-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
                 />
               </label>
             </div>
           )}
         </div>
-      </section>
+      </GlassCard>
 
-      {error && (
-        <div className="rounded-md bg-danger-container border border-danger/40 p-4 font-body text-body-md text-on-danger-container">
-          {error}
-        </div>
-      )}
+      {error && <Alert type="error">{error}</Alert>}
 
+      {/* Theatres & Showtimes */}
       {loading ? (
         <div className="flex flex-col gap-4">
           {[1, 2].map((n) => (
-            <div key={n} className="h-40 cb-card animate-pulse" />
+            <div key={n} className="h-44 rounded-lg cb-glass animate-pulse" />
           ))}
         </div>
       ) : theatres.length === 0 ? (
-        <div className="cb-card p-10 text-center flex flex-col items-center gap-2">
-          <span className="material-symbols-outlined text-headline-lg text-on-surface-variant">schedule</span>
-          <p className="font-headline text-title-lg text-on-surface">No showtimes scheduled</p>
-          <p className="font-body text-body-md text-on-surface-variant">
+        <GlassCard className="p-12 text-center flex flex-col items-center gap-3">
+          <span className="material-symbols-outlined text-headline-lg text-primary-soft" aria-hidden="true">
+            schedule
+          </span>
+          <h2 className="font-headline text-title-lg text-on-surface">No showtimes scheduled</h2>
+          <p className="font-body text-body-md text-on-surface-variant max-w-md">
             No shows found for this movie{city !== 'All' ? ` in ${city}` : ''}
             {dateFilter !== '4days' && dateFilter !== 'all' ? ` on ${dateFilter}` : ' in the selected 4-day window'}.
           </p>
           {hasMoreDates && dateFilter === '4days' && (
-            <button
-              type="button"
-              onClick={() => setDateFilter('all')}
-              className="mt-2 cb-btn-secondary"
-            >
+            <Button variant="secondary" size="sm" onClick={() => setDateFilter('all')} className="mt-1">
               Show All Upcoming Dates
-            </button>
+            </Button>
           )}
-        </div>
+        </GlassCard>
       ) : (
-        <section className="flex flex-col gap-5">
+        <section aria-label="Available theatres and showtimes" className="flex flex-col gap-5">
           {theatres.map((theatre) => (
-            <article key={theatre.theatre_id} className="cb-card p-6 flex flex-col gap-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-outline-variant">
-                <div>
+            <GlassCard key={theatre.theatre_id} as="article" className="p-6 flex flex-col gap-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-white/10">
+                <div className="flex flex-col gap-1">
                   <h2 className="font-headline text-title-lg text-on-surface">{theatre.theatre_name}</h2>
-                  <p className="font-body text-body-md text-on-surface-variant">
-                    {theatre.theatre_address} · {theatre.city}
+                  <p className="font-body text-body-md text-on-surface-variant inline-flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-cyan" aria-hidden="true">
+                      location_on
+                    </span>
+                    <span>
+                      {theatre.theatre_address} · {theatre.city}
+                    </span>
                   </p>
                 </div>
-                <span className="font-label text-label-md text-on-surface-variant">
-                  {theatre.screens.size} {theatre.screens.size === 1 ? 'Screen' : 'Screens'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-white/[0.06] border border-white/10 px-3 py-1 font-label text-label-sm text-on-surface-variant">
+                    {theatre.screens.size} {theatre.screens.size === 1 ? 'Screen' : 'Screens'}
+                  </span>
+                </div>
               </div>
 
               <div className="flex flex-col gap-4">
                 {Array.from(theatre.screens.values()).map((screen) => (
                   <div key={screen.screen_id} className="flex flex-col sm:flex-row sm:items-center gap-4">
-                    <div className="w-48 shrink-0 font-label text-label-lg text-on-surface">
-                      {screen.screen_name}
+                    <div className="w-48 shrink-0 flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-primary-soft" aria-hidden="true" />
+                      <span className="font-label text-label-lg text-on-surface">{screen.screen_name}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
                       {screen.items.map((show) => (
@@ -330,12 +367,12 @@ export default function ShowtimesPage() {
                           key={show.id}
                           to={`/shows/${show.id}/seats`}
                           state={{ movie, show }}
-                          className="px-4 py-2 rounded bg-surface hover:bg-primary hover:border-primary border border-success/50 text-on-surface transition-colors duration-state-change flex flex-col items-center"
+                          className="group px-4 py-2.5 rounded bg-white/[0.04] hover:bg-primary border border-cyan/35 hover:border-primary-soft text-on-surface transition-all duration-state-change hover:shadow-violet-glow flex flex-col items-center min-w-[132px]"
                         >
-                          <span className="font-label text-label-md tabular-nums">
+                          <span className="font-mono text-label-md tabular-nums">
                             {formatTimeRange(show.start_time, show.end_time)}
                           </span>
-                          <span className="font-body text-body-sm text-on-surface-variant">
+                          <span className="font-body text-body-sm text-on-surface-variant group-hover:text-on-primary/90">
                             {formatDate(show.start_time)}
                           </span>
                         </Link>
@@ -344,7 +381,7 @@ export default function ShowtimesPage() {
                   </div>
                 ))}
               </div>
-            </article>
+            </GlassCard>
           ))}
         </section>
       )}
