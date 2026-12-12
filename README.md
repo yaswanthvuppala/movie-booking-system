@@ -78,7 +78,13 @@ movie-booking-system/
 ├── uploads/posters/                        # Uploaded movie poster images served at /uploads/
 ├── docs/openapi.json                       # OpenAPI 3.0 specification
 ├── frontend/                               # React + Vite + Tailwind CSS + React Router UI
-├── docker-compose.yaml                     # PostgreSQL 16 (5433 -> 5432) & Redis 7 (6380 -> 6379)
+├── loadtest/release_day_spike.js           # Grafana k6 release-day spike test
+├── scripts/
+│   ├── seed_loadtest.go                    # 10k-user / 120-seat PostgreSQL seeder (pgx.CopyFrom)
+│   └── run.ps1                             # Windows PowerShell shortcut runner
+├── Dockerfile                              # Multi-stage Go 1.26 -> Alpine 3.20 static binary build
+├── Makefile                                # POSIX/WSL shortcuts (up, migrate, test-race, loadtest-10k)
+├── docker-compose.yaml                     # PostgreSQL 16 (5433), Redis 7 (6380), and Go API (8080)
 └── .env                                    # Local environment variables
 ```
 
@@ -92,28 +98,44 @@ movie-booking-system/
 
 ---
 
-## Getting Started (Windows PowerShell)
+## Getting Started
 
-### 1. Start PostgreSQL and Redis
+### Option A: One-Command Full Backend Stack (`docker compose up --build`)
+Start **PostgreSQL 16**, **Redis 7**, and the **Go API (`:8080`)** together with healthcheck gating, `./uploads` persistence, fresh-volume auto-schema initialization (`migrations/schema.sql`), and `net.core.somaxconn=4096`:
 ```powershell
-docker compose up -d
+docker compose up --build
 ```
-*(Docker maps PostgreSQL `5432` to host port `5433` and Redis `6379` to host port `6380`, matching `docker-compose.yaml` and `.env`.)*
+Or run detached with shortcuts:
+- **POSIX / WSL / Git Bash (`Makefile`)**: `make up`, `make migrate`, `make test-race`, `make loadtest-10k`
+- **Windows PowerShell (`scripts/run.ps1`)**:
+  ```powershell
+  .\scripts\run.ps1 up
+  .\scripts\run.ps1 migrate
+  .\scripts\run.ps1 test-race
+  .\scripts\run.ps1 loadtest-10k
+  ```
+Verify the containerized API is healthy at **http://localhost:8080/health** (`{"redis":"ok","status":"ok"}`).
 
-### 2. Apply SQL Schema
-On a fresh database, apply the consolidated schema directly:
-```powershell
-Get-Content migrations/schema.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
-```
-Or apply the incremental migrations in `migrations/` (`001` through `005`).
+### Option B: Run Dependencies in Docker & Go API Locally (Windows PowerShell)
 
-### 3. Start the Go API Server (`:8080`)
-```powershell
-go run ./cmd/api
-```
+1. Start PostgreSQL and Redis:
+   ```powershell
+   docker compose up -d postgres redis
+   ```
+   *(Docker maps PostgreSQL `5432` to host port `5433` and Redis `6379` to host port `6380`, matching `docker-compose.yaml` and `.env`.)*
 
-### 4. Start the Frontend (`:5173`)
-In a second terminal:
+2. Apply SQL Schema (on an existing/uninitialized DB):
+   ```powershell
+   Get-Content migrations/schema.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
+   ```
+
+3. Start the Go API Server (`:8080`):
+   ```powershell
+   go run ./cmd/api
+   ```
+
+### Start the Frontend (`:5173`)
+In a separate terminal:
 ```powershell
 cd frontend
 npm install

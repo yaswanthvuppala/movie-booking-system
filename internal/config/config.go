@@ -2,6 +2,7 @@
 package config
 
 import (
+    "errors"
     "fmt"
     "os"
     "strconv"
@@ -39,8 +40,8 @@ type Config struct {
 
 func LoadConfig() (*Config, error) {
 
-    // Load environment variables from .env
-    if err := godotenv.Load(); err != nil {
+    // Load environment variables from .env when present; ignore missing file in containers.
+    if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
         return nil, fmt.Errorf("error loading .env: %w", err)
     }
 
