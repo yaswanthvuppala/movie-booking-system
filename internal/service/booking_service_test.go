@@ -2,11 +2,17 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
+	"os"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/joho/godotenv"
+	"github.com/redis/go-redis/v9"
 
 	"movie-booking-system/internal/domain"
 )
@@ -208,4 +214,216 @@ func TestBookingService_CancelBookingRejectsStartedOrCompletedShow(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestBookingService_PublishesSeatUpdateEvents(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Redis Pub/Sub integration test in short mode")
+	}
+
+	_ = godotenv.Load("../../.env")
+	redisAddr := os.Getenv("REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = "127.0.0.1:6380"
+	}
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr:         redisAddr,
+		DialTimeout:  2 * time.Second,
+		ReadTimeout:  1 * time.Second,
+		WriteTimeout: 1 * time.Second,
+	})
+	defer rdb.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		t.Skipf("skipping Redis Pub/Sub test; Redis unavailable at %s: %v", redisAddr, err)
+	}
+
+	userID := uuid.New()
+	showID := uuid.New()
+	bookingID := uuid.New()
+	seatIDs := []uuid.UUID{uuid.New(), uuid.New()}
+	expiresAt := time.Now().UTC().Add(5 * time.Minute).Truncate(time.Millisecond)
+	cacheKey := seatMapCacheKey(showID)
+	channel := SeatUpdatesChannel(showID)
+
+	t.Cleanup(func() {
+		_ = rdb.Del(context.Background(), cacheKey).Err()
+	})
+
+	if err := rdb.Set(ctx, cacheKey, `[]`, time.Minute).Err(); err != nil {
+		t.Fatalf("seed seatmap cache: %v", err)
+	}
+
+	pubsub := rdb.Subscribe(ctx, channel)
+	defer func() {
+		_ = pubsub.Unsubscribe(context.Background(), channel)
+		_ = pubsub.Close()
+	}()
+	if _, err := pubsub.Receive(ctx); err != nil {
+		t.Fatalf("subscribe ack failed: %v", err)
+	}
+	msgCh := pubsub.Channel()
+
+	repo := &stubBookingRepo{
+		holdBooking: &domain.Booking{
+			ID:        bookingID,
+			UserID:    userID,
+			ShowID:    showID,
+			SeatIDs:   seatIDs,
+			Status:    domain.BookingStatusPending,
+			ExpiresAt: &expiresAt,
+		},
+		confirmBooking: &domain.Booking{
+			ID:      bookingID,
+			UserID:  userID,
+			ShowID:  showID,
+			SeatIDs: seatIDs,
+			Status:  domain.BookingStatusConfirmed,
+		},
+		cancelBooking: &domain.Booking{
+			ID:      bookingID,
+			UserID:  userID,
+			ShowID:  showID,
+			SeatIDs: seatIDs,
+			Status:  domain.BookingStatusCancelled,
+		},
+	}
+	svc := NewBookingService(repo, nil, rdb)
+
+	steps := []struct {
+		name       string
+		run        func() error
+		wantStatus string
+		wantHeld   *time.Time
+	}{
+		{
+			name: "HoldSeats",
+			run: func() error {
+				_, err := svc.HoldSeats(ctx, userID, showID, seatIDs)
+				return err
+			},
+			wantStatus: "held",
+			wantHeld:   &expiresAt,
+		},
+		{
+			name: "ConfirmBooking",
+			run: func() error {
+				_, err := svc.ConfirmBooking(ctx, userID, bookingID)
+				return err
+			},
+			wantStatus: "booked",
+			wantHeld:   nil,
+		},
+		{
+			name: "CancelBooking",
+			run: func() error {
+				_, err := svc.CancelBooking(ctx, userID, bookingID)
+				return err
+			},
+			wantStatus: "available",
+			wantHeld:   nil,
+		},
+	}
+
+	for _, step := range steps {
+		if err := step.run(); err != nil {
+			t.Fatalf("%s failed: %v", step.name, err)
+		}
+
+		exists, err := rdb.Exists(ctx, cacheKey).Result()
+		if err != nil {
+			t.Fatalf("%s cache check failed: %v", step.name, err)
+		}
+		if exists != 0 {
+			t.Fatalf("%s expected cache key %s to be deleted", step.name, cacheKey)
+		}
+
+		select {
+		case msg := <-msgCh:
+			var evt SeatUpdateEvent
+			if err := json.Unmarshal([]byte(msg.Payload), &evt); err != nil {
+				t.Fatalf("%s unmarshal event: %v", step.name, err)
+			}
+			if evt.ShowID != showID || evt.Status != step.wantStatus || len(evt.SeatIDs) != 2 || evt.Timestamp.IsZero() {
+				t.Fatalf("%s unexpected event: %+v", step.name, evt)
+			}
+			if step.wantHeld == nil && evt.HeldUntil != nil {
+				t.Fatalf("%s expected nil HeldUntil, got %v", step.name, evt.HeldUntil)
+			}
+			if step.wantHeld != nil && (evt.HeldUntil == nil || !evt.HeldUntil.Equal(*step.wantHeld)) {
+				t.Fatalf("%s expected HeldUntil=%v, got %v", step.name, step.wantHeld, evt.HeldUntil)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s timed out waiting for Redis seat_update event", step.name)
+		}
+	}
+}
+
+func TestBookingService_PublishErrorDoesNotFailBooking(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to allocate closed port: %v", err)
+	}
+	closedAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr:         closedAddr,
+		DialTimeout:  150 * time.Millisecond,
+		ReadTimeout:  150 * time.Millisecond,
+		WriteTimeout: 150 * time.Millisecond,
+	})
+	defer rdb.Close()
+
+	userID := uuid.New()
+	showID := uuid.New()
+	bookingID := uuid.New()
+	seatIDs := []uuid.UUID{uuid.New()}
+	expiresAt := time.Now().UTC().Add(5 * time.Minute)
+
+	repo := &stubBookingRepo{
+		holdBooking: &domain.Booking{
+			ID:        bookingID,
+			UserID:    userID,
+			ShowID:    showID,
+			SeatIDs:   seatIDs,
+			Status:    domain.BookingStatusPending,
+			ExpiresAt: &expiresAt,
+		},
+		confirmBooking: &domain.Booking{
+			ID:      bookingID,
+			UserID:  userID,
+			ShowID:  showID,
+			SeatIDs: seatIDs,
+			Status:  domain.BookingStatusConfirmed,
+		},
+		cancelBooking: &domain.Booking{
+			ID:      bookingID,
+			UserID:  userID,
+			ShowID:  showID,
+			SeatIDs: seatIDs,
+			Status:  domain.BookingStatusCancelled,
+		},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		svc := NewBookingService(repo, nil, rdb)
+		if _, err := svc.HoldSeats(context.Background(), userID, showID, seatIDs); err != nil {
+			t.Errorf("HoldSeats failed when Redis publish errored: %v", err)
+		}
+		if _, err := svc.ConfirmBooking(context.Background(), userID, bookingID); err != nil {
+			t.Errorf("ConfirmBooking failed when Redis publish errored: %v", err)
+		}
+		if _, err := svc.CancelBooking(context.Background(), userID, bookingID); err != nil {
+			t.Errorf("CancelBooking failed when Redis publish errored: %v", err)
+		}
+	}()
+	wg.Wait()
 }

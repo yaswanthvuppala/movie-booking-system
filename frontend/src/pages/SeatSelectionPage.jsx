@@ -21,21 +21,125 @@ export default function SeatSelectionPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  async function loadSeats() {
-    setLoading(true);
+  async function loadSeats({ silent = false, isActive = () => true } = {}) {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const res = await getShowSeats(showId);
-      setSeats(res.seats || []);
+      if (isActive()) {
+        setSeats(res.seats || []);
+      }
     } catch (err) {
-      setError(err.message);
+      if (isActive() && !silent) {
+        setError(err.message);
+      }
     } finally {
-      setLoading(false);
+      if (isActive() && !silent) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    loadSeats();
+    let active = true;
+    let eventSource = null;
+    let hasConnectedOnce = false;
+
+    async function init() {
+      await loadSeats({ isActive: () => active });
+      if (!active) return;
+
+      eventSource = new EventSource(`/api/v1/shows/${showId}/seats/stream`);
+
+      eventSource.addEventListener('connected', () => {
+        if (!active) return;
+        if (hasConnectedOnce) {
+          // Re-sync after a reconnect so no updates dropped while disconnected are missed.
+          loadSeats({ silent: true, isActive: () => active });
+        } else {
+          hasConnectedOnce = true;
+        }
+      });
+
+      eventSource.addEventListener('seat_update', (event) => {
+        if (!active) return;
+        let payload;
+        try {
+          payload = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (
+          !payload ||
+          payload.show_id !== showId ||
+          !Array.isArray(payload.seat_ids) ||
+          payload.seat_ids.length === 0 ||
+          typeof payload.status !== 'string'
+        ) {
+          return;
+        }
+
+        const affectedIds = new Set(payload.seat_ids);
+        const nextHeldUntil = payload.status === 'held' ? (payload.held_until ?? null) : null;
+
+        setSeats((prev) =>
+          prev.map((seat) =>
+            affectedIds.has(seat.seat_id)
+              ? { ...seat, status: payload.status, held_until: nextHeldUntil }
+              : seat
+          )
+        );
+
+        if (payload.status !== 'available') {
+          setSelectedIds((prev) => prev.filter((id) => !affectedIds.has(id)));
+        }
+      });
+    }
+
+    init();
+
+    return () => {
+      active = false;
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
   }, [showId]);
+
+  useEffect(() => {
+    let earliestExpiryMs = Infinity;
+    for (const seat of seats) {
+      if (seat.status === 'held' && seat.held_until) {
+        const expiresMs = new Date(seat.held_until).getTime();
+        if (!Number.isNaN(expiresMs) && expiresMs < earliestExpiryMs) {
+          earliestExpiryMs = expiresMs;
+        }
+      }
+    }
+    if (!Number.isFinite(earliestExpiryMs)) return undefined;
+
+    const delayMs = Math.max(0, earliestExpiryMs - Date.now()) + 100;
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      setSeats((prev) => {
+        let changed = false;
+        const next = prev.map((seat) => {
+          if (seat.status === 'held' && seat.held_until) {
+            const expiresMs = new Date(seat.held_until).getTime();
+            if (!Number.isNaN(expiresMs) && expiresMs <= now) {
+              changed = true;
+              return { ...seat, status: 'available', held_until: null };
+            }
+          }
+          return seat;
+        });
+        return changed ? next : prev;
+      });
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [seats]);
 
   function toggleSeat(seat) {
     if (seat.status !== 'available') return;
@@ -232,7 +336,11 @@ export default function SeatSelectionPage() {
                             disabled={seat.status !== 'available'}
                             aria-pressed={isSelected}
                             onClick={() => toggleSeat(seat)}
-                            title={`${seat.row_label}${seat.seat_number} · ${seat.seat_type} · ₹${seat.price}`}
+                            title={
+                              isHeld && seat.held_until
+                                ? `${seat.row_label}${seat.seat_number} · ${seat.seat_type} · ₹${seat.price} · Held until ${new Date(seat.held_until).toLocaleTimeString([], { timeStyle: 'short' })}`
+                                : `${seat.row_label}${seat.seat_number} · ${seat.seat_type} · ₹${seat.price}`
+                            }
                             className={`w-9 h-9 rounded-[8px] font-mono text-mono-sm tabular-nums transition-all duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${btnClass}`}
                           >
                             {seat.seat_number}

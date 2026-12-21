@@ -91,6 +91,7 @@ func main() {
 	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, cityRepo)
 	partnerHandler := handler.NewPartnerHandler(partnerService)
 	browseHandler := handler.NewBrowseHandler(movieRepo, showService, cityRepo)
+	showHandler := handler.NewShowHandler(rdb)
 	bookingHandler := handler.NewBookingHandler(bookingService)
 	paymentHandler := handler.NewPaymentHandler(paymentService)
 
@@ -140,6 +141,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/movies", browseHandler.ListMovies)
 	mux.HandleFunc("GET /api/v1/movies/{id}/shows", browseHandler.ListMovieShows)
 	mux.Handle("GET /api/v1/shows/{id}/seats", seatsRateLimit(http.HandlerFunc(browseHandler.ListShowSeats)))
+	mux.HandleFunc("GET /api/v1/shows/{id}/seats/stream", showHandler.StreamShowSeats)
 
 	// Authenticated profile routes (all roles)
 	mux.Handle("GET /api/v1/profile", requireAuth(http.HandlerFunc(authHandler.GetProfile)))

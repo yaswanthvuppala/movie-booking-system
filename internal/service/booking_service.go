@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -11,6 +13,21 @@ import (
 
 	"movie-booking-system/internal/domain"
 )
+
+// SeatUpdateEvent is published to Redis Pub/Sub channel seat-updates:<showID>
+// whenever a booking mutation changes seat state.
+type SeatUpdateEvent struct {
+	ShowID    uuid.UUID   `json:"show_id"`
+	SeatIDs   []uuid.UUID `json:"seat_ids"`
+	Status    string      `json:"status"`
+	HeldUntil *time.Time  `json:"held_until,omitempty"`
+	Timestamp time.Time   `json:"timestamp"`
+}
+
+// SeatUpdatesChannel returns the Redis Pub/Sub channel name for a show's live seat updates.
+func SeatUpdatesChannel(showID uuid.UUID) string {
+	return fmt.Sprintf("seat-updates:%s", showID.String())
+}
 
 const seatHoldTTL = 5 * time.Minute
 
@@ -70,6 +87,7 @@ func (s *BookingService) HoldSeats(ctx context.Context, userID, showID uuid.UUID
 	}
 
 	s.invalidateSeatMapCache(ctx, showID)
+	s.publishSeatUpdate(ctx, showID, booking.SeatIDs, "held", booking.ExpiresAt)
 	return booking, nil
 }
 
@@ -88,6 +106,7 @@ func (s *BookingService) ConfirmBooking(ctx context.Context, userID, bookingID u
 
 	s.releaseSeatLocks(ctx, booking.ShowID, booking.SeatIDs, userID)
 	s.invalidateSeatMapCache(ctx, booking.ShowID)
+	s.publishSeatUpdate(ctx, booking.ShowID, booking.SeatIDs, "booked", nil)
 	return booking, nil
 }
 
@@ -106,6 +125,7 @@ func (s *BookingService) CancelBooking(ctx context.Context, userID, bookingID uu
 
 	s.releaseSeatLocks(ctx, booking.ShowID, booking.SeatIDs, userID)
 	s.invalidateSeatMapCache(ctx, booking.ShowID)
+	s.publishSeatUpdate(ctx, booking.ShowID, booking.SeatIDs, "available", nil)
 	return booking, nil
 }
 
@@ -148,4 +168,39 @@ func (s *BookingService) invalidateSeatMapCache(ctx context.Context, showID uuid
 		return
 	}
 	slog.Info("cache invalidated", "key", cacheKey)
+}
+
+func (s *BookingService) publishSeatUpdate(
+	ctx context.Context,
+	showID uuid.UUID,
+	seatIDs []uuid.UUID,
+	status string,
+	heldUntil *time.Time,
+) {
+	if s.rdb == nil || showID == uuid.Nil || len(seatIDs) == 0 {
+		return
+	}
+
+	event := SeatUpdateEvent{
+		ShowID:    showID,
+		SeatIDs:   seatIDs,
+		Status:    status,
+		HeldUntil: heldUntil,
+		Timestamp: time.Now().UTC(),
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		slog.Warn("failed to marshal seat update event", "show_id", showID, "status", status, "error", err)
+		return
+	}
+
+	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+
+	channel := SeatUpdatesChannel(showID)
+	if err := s.rdb.Publish(pubCtx, channel, payload).Err(); err != nil {
+		slog.Warn("redis PUBLISH failed for seat updates", "channel", channel, "status", status, "error", err)
+		return
+	}
+	slog.Debug("seat update published", "channel", channel, "status", status, "seats", len(seatIDs))
 }
