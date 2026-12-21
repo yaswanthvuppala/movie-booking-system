@@ -24,6 +24,11 @@ type Config struct {
     JWTSecret     string
     WebhookSecret string
 
+    GoogleClientID string
+    OTPSecret      string
+    ResendAPIKey   string
+    EmailFrom      string
+
     AdminName     string
     AdminEmail    string
     AdminPassword string
@@ -54,8 +59,12 @@ func LoadConfig() (*Config, error) {
         DBName:        os.Getenv("DB_NAME"),
         DBSSLMode:     os.Getenv("DB_SSLMODE"),
         RedisAddr:     os.Getenv("REDIS_ADDR"),
-        JWTSecret:     os.Getenv("JWT_SECRET"),
-        WebhookSecret: os.Getenv("WEBHOOK_SECRET"),
+        JWTSecret:             os.Getenv("JWT_SECRET"),
+        WebhookSecret:         os.Getenv("WEBHOOK_SECRET"),
+        GoogleClientID:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+        OTPSecret:             strings.TrimSpace(os.Getenv("OTP_SECRET")),
+        ResendAPIKey:          strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+        EmailFrom:             strings.TrimSpace(os.Getenv("EMAIL_FROM")),
         AdminName:             os.Getenv("ADMIN_NAME"),
         AdminEmail:            os.Getenv("ADMIN_EMAIL"),
         AdminPassword:         os.Getenv("ADMIN_PASSWORD"),
@@ -73,6 +82,9 @@ func LoadConfig() (*Config, error) {
 
     if cfg.WebhookSecret == "" {
         cfg.WebhookSecret = "dev-webhook-secret-change-in-production"
+    }
+    if cfg.EmailFrom == "" {
+        cfg.EmailFrom = "CineBook <onboarding@resend.dev>"
     }
 
     if cfg.AdminName == "" {
@@ -95,6 +107,10 @@ func LoadConfig() (*Config, error) {
         cfg.RedisAddr == "" ||
         cfg.JWTSecret == "" {
         return nil, fmt.Errorf("missing required environment configuration")
+    }
+
+    if cfg.OTPSecret != "" && cfg.OTPSecret == cfg.JWTSecret {
+        return nil, fmt.Errorf("OTP_SECRET must be distinct from JWT_SECRET")
     }
 
     return cfg, nil

@@ -284,6 +284,38 @@ func (m *memUserRepo) GetByID(_ context.Context, id uuid.UUID) (*domain.User, er
 	return nil, domain.ErrUserNotFound
 }
 
+func (m *memUserRepo) GetByGoogleSub(_ context.Context, googleSub string) (*domain.User, error) {
+	for _, u := range m.users {
+		if u.GoogleSub != nil && *u.GoogleSub == googleSub {
+			return u, nil
+		}
+	}
+	return nil, domain.ErrUserNotFound
+}
+
+func (m *memUserRepo) LinkGoogleAccount(_ context.Context, id uuid.UUID, googleSub string) (*domain.User, error) {
+	u, err := m.GetByID(context.Background(), id)
+	if err != nil {
+		return nil, err
+	}
+	if u.GoogleSub != nil && *u.GoogleSub != googleSub {
+		return nil, domain.ErrGoogleAccountConflict
+	}
+	sub := googleSub
+	u.GoogleSub = &sub
+	u.EmailVerified = true
+	return u, nil
+}
+
+func (m *memUserRepo) MarkEmailVerified(_ context.Context, id uuid.UUID) (*domain.User, error) {
+	u, err := m.GetByID(context.Background(), id)
+	if err != nil {
+		return nil, err
+	}
+	u.EmailVerified = true
+	return u, nil
+}
+
 func (m *memUserRepo) UpdateProfile(_ context.Context, id uuid.UUID, name string, _ *string) (*domain.User, error) {
 	u, err := m.GetByID(context.Background(), id)
 	if err != nil {

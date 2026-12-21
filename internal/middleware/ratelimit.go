@@ -189,6 +189,11 @@ func buildRateLimitKey(scope string, r *http.Request) string {
 }
 
 func extractClientIP(r *http.Request) string {
+	return ExtractClientIP(r)
+}
+
+// ExtractClientIP extracts the caller IP address, honoring X-Forwarded-For and X-Real-IP headers.
+func ExtractClientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		first := strings.TrimSpace(strings.Split(xff, ",")[0])
 		if ip := net.ParseIP(first); ip != nil {

@@ -8,9 +8,13 @@ CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(200) NOT NULL,
     email VARCHAR(255) NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
+    password_hash TEXT,
     role VARCHAR(20) NOT NULL DEFAULT 'CUSTOMER'
         CHECK (role IN ('CUSTOMER', 'PARTNER', 'PLATFORM_ADMIN')),
+    auth_provider TEXT NOT NULL DEFAULT 'local'
+        CHECK (auth_provider IN ('local', 'google', 'otp')),
+    email_verified BOOLEAN NOT NULL DEFAULT false,
+    google_sub TEXT UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

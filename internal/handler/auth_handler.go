@@ -3,9 +3,12 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/mail"
+	"strconv"
 	"strings"
+	"time"
 
 	"movie-booking-system/internal/domain"
 	"movie-booking-system/internal/middleware"
@@ -162,6 +165,117 @@ func (h *AuthHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"user": user})
+}
+
+type googleAuthRequest struct {
+	IDToken string `json:"id_token"`
+}
+
+type sendOTPRequest struct {
+	Email string `json:"email"`
+}
+
+type verifyOTPRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
+func (h *AuthHandler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
+	var req googleAuthRequest
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.IDToken) == "" {
+		writeError(w, http.StatusBadRequest, "id_token is required")
+		return
+	}
+
+	user, token, err := h.authService.LoginWithGoogle(r.Context(), req.IDToken)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrGoogleAuthNotConfigured):
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, service.ErrInvalidGoogleToken), errors.Is(err, service.ErrGoogleEmailNotVerified):
+			writeError(w, http.StatusUnauthorized, err.Error())
+		case errors.Is(err, domain.ErrGoogleAccountConflict):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to authenticate with Google")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, authResponse{
+		User:  user,
+		Token: token,
+	})
+}
+
+func (h *AuthHandler) SendOTP(w http.ResponseWriter, r *http.Request) {
+	var req sendOTPRequest
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	retryAfter, err := h.authService.SendOTP(r.Context(), req.Email, middleware.ExtractClientIP(r))
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrOTPNotConfigured):
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, service.ErrInvalidEmail):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, service.ErrOTPCooldown), errors.Is(err, service.ErrOTPRateLimited):
+			setRetryAfterHeader(w, retryAfter)
+			writeError(w, http.StatusTooManyRequests, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to send verification code")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"message": "If the email is valid, a 6-digit verification code has been sent.",
+	})
+}
+
+func (h *AuthHandler) VerifyOTP(w http.ResponseWriter, r *http.Request) {
+	var req verifyOTPRequest
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	user, token, err := h.authService.VerifyOTP(r.Context(), req.Email, req.Code)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrOTPNotConfigured):
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, service.ErrInvalidEmail), errors.Is(err, service.ErrInvalidOTPCode):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, service.ErrOTPTooManyAttempts):
+			writeError(w, http.StatusTooManyRequests, err.Error())
+		case errors.Is(err, service.ErrOTPInvalidOrExpired):
+			writeError(w, http.StatusUnauthorized, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to verify code")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, authResponse{
+		User:  user,
+		Token: token,
+	})
+}
+
+func setRetryAfterHeader(w http.ResponseWriter, d time.Duration) {
+	seconds := int(math.Ceil(d.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {

@@ -20,6 +20,7 @@ import (
 	"movie-booking-system/internal/handler"
 	"movie-booking-system/internal/lock"
 	"movie-booking-system/internal/middleware"
+	"movie-booking-system/internal/notification"
 	"movie-booking-system/internal/payment"
 	"movie-booking-system/internal/repository"
 	"movie-booking-system/internal/service"
@@ -50,6 +51,20 @@ func main() {
 
 	userRepo := repository.NewUserRepo(pool)
 	authService := service.NewAuthService(userRepo, cfg.JWTSecret)
+	authService.ConfigureGoogleAuth(cfg.GoogleClientID, service.NewGoogleTokenVerifier())
+
+	var emailSender notification.EmailSender
+	if cfg.ResendAPIKey != "" {
+		emailSender = notification.NewResendEmailSender(cfg.ResendAPIKey, cfg.EmailFrom)
+		log.Println("email sender: Resend")
+	} else {
+		emailSender = notification.NewLogEmailSender()
+		log.Println("email sender: LogEmailSender (local dev fallback)")
+	}
+	if err := authService.ConfigureOTP(rdb, cfg.OTPSecret, emailSender); err != nil {
+		log.Fatalf("invalid OTP configuration: %v", err)
+	}
+
 	seedCtx, seedCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := authService.EnsureAdminSeed(seedCtx, cfg.AdminName, cfg.AdminEmail, cfg.AdminPassword); err != nil {
 		log.Printf("warning: failed to seed platform admin account: %v", err)
@@ -140,6 +155,9 @@ func main() {
 	// Public auth & browsing routes (/api/v1/...)
 	mux.HandleFunc("POST /api/v1/auth/register", authHandler.Register)
 	mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
+	mux.HandleFunc("POST /api/v1/auth/google", authHandler.GoogleLogin)
+	mux.HandleFunc("POST /api/v1/auth/otp/send", authHandler.SendOTP)
+	mux.HandleFunc("POST /api/v1/auth/otp/verify", authHandler.VerifyOTP)
 	mux.HandleFunc("GET /api/v1/cities", browseHandler.ListCities)
 	mux.HandleFunc("GET /api/v1/movies", browseHandler.ListMovies)
 	mux.HandleFunc("GET /api/v1/movies/{id}/shows", browseHandler.ListMovieShows)
