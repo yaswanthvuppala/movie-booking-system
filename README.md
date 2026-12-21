@@ -1,29 +1,47 @@
 # CineBook — Movie Ticket Booking System
 
-A concurrency-safe **Movie Ticket Booking System** built with **Go (`net/http` + `pgx/v5` + `go-redis/v9`)**, **PostgreSQL 16**, **Redis 7**, and a **React + Vite + Tailwind CSS** frontend.
+A concurrency-safe **Movie Ticket Booking System** built with **Go (`net/http` + `pgx/v5` + `go-redis/v9`)**, **PostgreSQL 16**, **Redis 7**, and a **React 19 + Vite + Tailwind CSS** frontend. Features distributed seat locking, real-time SSE seat-map updates, Razorpay/Mock payments with HMAC-verified webhooks, background outbox & hold-expiry workers, sliding-window rate limiting, and password / Google Sign-In / Email OTP authentication.
 
 ---
 
 ## Key Features
 
-- **Role-Based Access Control (RBAC)** with JWT authentication & bcrypt password hashing:
-  - `CUSTOMER`: Browse cities/movies/showtimes/seats, manage profile, hold seats for 5 minutes, confirm or cancel bookings.
-  - `PARTNER`: Register theatres, configure screens & seat layouts (`regular`, `premium`, `recliner`), and schedule shows (enforces `partner_id == currentUserID`, theatre `status == 'ACTIVE'`, and non-overlapping screen showtimes).
-  - `PLATFORM_ADMIN`: Manage cities and global movie catalog, upload movie posters, and approve or suspend partner theatres (`PENDING_APPROVAL`, `ACTIVE`, `SUSPENDED`).
+- **Authentication & Role-Based Access Control (RBAC)** with JWT & bcrypt:
+  - **Local Email & Password** (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`).
+  - **Google Sign-In** (`POST /api/v1/auth/google`): verifies Google ID tokens via `google.golang.org/api/idtoken` (`internal/service/google_verifier.go`), requires `email_verified`, tracks `google_sub`, and returns `409 Conflict` on account conflicts (`503` when `GOOGLE_CLIENT_ID` is unset).
+  - **Passwordless Email OTP** (`POST /api/v1/auth/otp/send`, `POST /api/v1/auth/otp/verify`): 6-digit OTPs stored in Redis (`5m` TTL, `60s` resend cooldown, `3` requests / `15m` per email, `10` requests / `15m` per IP, max `5` verification attempts), signed with `OTP_SECRET` (must be distinct from `JWT_SECRET`). Delivered via **Resend** (`RESEND_API_KEY` + `EMAIL_FROM`) or `LogEmailSender` fallback in local dev (`internal/notification/email_sender.go`).
+  - **Roles**:
+    - `CUSTOMER`: Browse cities/movies/showtimes/seats, manage profile, hold seats for 5 minutes, pay/confirm or cancel bookings.
+    - `PARTNER`: Register theatres, configure screens & seat layouts (`regular`, `premium`, `recliner`), and schedule shows (enforces `partner_id == currentUserID`, theatre `status == 'ACTIVE'`, and non-overlapping screen showtimes).
+    - `PLATFORM_ADMIN`: Manage cities and global movie catalog, upload movie posters, and approve or suspend partner theatres (`PENDING_APPROVAL`, `ACTIVE`, `SUSPENDED`).
 - **Two-Layer Concurrency-Safe Seat Reservations (Redis + PostgreSQL)**:
-  - **Distributed Redis Seat Locks** (`internal/lock/redis_lock.go`): `RedisSeatLockProvider` implements `domain.SeatLockProvider` using atomic Redis Lua scripts (`lockAllScript`, `holdsAllScript`, `unlockAllScript`) on `seat:<showID>:<seatID>` keys with a 5-minute TTL (`5 * time.Minute`), preventing partial multi-seat holds and rejecting contenders before hitting PostgreSQL.
-  - **Compensating Rollback & Fallback**: In `BookingService.HoldSeats`, if PostgreSQL returns an error after a Redis lock is acquired, `UnlockAll` releases the temporary Redis lock. If Redis is unavailable, `BookingService` logs a warning and falls back directly to PostgreSQL.
+  - **Distributed Redis Seat Locks** (`internal/lock/redis_lock.go`): `RedisSeatLockProvider` implements `domain.SeatLockProvider` using atomic Redis Lua scripts (`lockAllScript`, `holdsAllScript`, `unlockAllScript`) on `seat:<showID>:<seatID>` keys with a `5 * time.Minute` TTL, preventing partial multi-seat holds and rejecting contenders before hitting PostgreSQL.
+  - **Compensating Rollback & Fallback**: In `BookingService.HoldSeats`, if PostgreSQL returns an error after a Redis lock is acquired, `UnlockAll` releases the temporary lock. If Redis is unavailable, `BookingService` logs a warning and falls back directly to PostgreSQL.
   - **Authoritative PostgreSQL Guard**: `BookingRepo.HoldSeats` runs an atomic `UPDATE show_seats ... WHERE (status = 'available' OR (status = 'held' AND held_until < now()))` inside `pgx.Tx`, and `ConfirmBooking` uses `SELECT ... FOR UPDATE` + `SAVEPOINT` (returning `409 Conflict` on expired holds). Even if Redis keys are flushed (`FLUSHDB`) mid-hold, PostgreSQL prevents double bookings.
-  - **Post-Commit Cleanup**: After `HoldSeats`, `ConfirmBooking`, and `CancelBooking` commit in PostgreSQL, `BookingService` releases the Redis locks (`UnlockAll` on confirm/cancel) and deletes `seatmap:<showID>` from Redis.
-- **Redis Cache-Aside Seat Map Caching**:
-  - `ShowService.GetSeatMap` caches show seat maps under `seatmap:<showID>` in Redis (`redis:7-alpine`) with a `2 * time.Second` TTL.
-  - If Redis is unavailable or returns an error on `Get`/`Set`, the backend logs a warning and gracefully falls back to PostgreSQL so browsing never breaks.
-- **Terminal Request & Redis Logging**:
-  - `middleware.RequestLogger` logs every HTTP request (`HTTP <METHOD> <URI> -> <STATUS> (<DURATION>)`), alongside startup DB/Redis connection status and Redis cache/lock events.
+  - **Post-Commit Cleanup**: After `HoldSeats`, `ConfirmBooking`, and `CancelBooking` commit, `BookingService` releases Redis locks (on confirm/cancel), invalidates `seatmap:<showID>`, and broadcasts a real-time seat update event.
+- **Real-Time Seat-Map Updates (SSE + Redis Pub/Sub)**:
+  - **SSE Endpoint** (`GET /api/v1/shows/{id}/seats/stream`, `internal/handler/show_handler.go`): subscribes to Redis Pub/Sub channel `seat-updates:<showID>`, waits for subscribe acknowledgment before emitting `event: connected`, clears the server write deadline via `http.NewResponseController(w).SetWriteDeadline(time.Time{})`, flushes every `event: seat_update` and `25s` `: heartbeat` comment immediately, and cleanly unsubscribes/closes on `<-r.Context().Done()` without leaking goroutines.
+  - **Resilient Event Publisher** (`internal/service/seat_events.go`): shared `RedisSeatEventPublisher` publishes `SeatUpdateEvent` JSON on a detached `2s` timeout context with bounded retry (`2` attempts, `100ms` backoff) across:
+    - `BookingService`: `HoldSeats` (`held`), `ConfirmBooking` (`booked`), `CancelBooking` (`available`).
+    - `PaymentService`: webhook commits (`booked` on confirmation, `available` for released seats on failed payments).
+    - `HoldExpirySweeper`: expired holds (`available`).
+  - **React `EventSource` Client** (`frontend/src/pages/SeatSelectionPage.jsx`): fetches the initial snapshot via `GET /api/v1/shows/{id}/seats`, opens `EventSource` to patch individual seats and prune conflicting `selectedIds` in place, silently re-syncs on `onopen` after an `onerror` drop, closes cleanly on unmount, and runs a client-side `held_until` expiry sweep timer (`+100ms`).
+- **Payments & HMAC-Verified Webhooks (`internal/service/payment_service.go`, `internal/payment/`)**:
+  - **Idempotent Charge Initiation** (`POST /api/v1/bookings/{id}/payment`): requires `Idempotency-Key` header so retries never double-charge.
+  - **Razorpay Standard Checkout & Mock Fallback**: uses `RazorpayGateway` when `RAZORPAY_KEY_ID` is set; otherwise falls back to `MockPaymentGateway`. Browser callbacks are verified at `POST /api/v1/payments/verify` without mutating booking state (webhooks remain the authoritative source of truth).
+  - **HMAC-SHA256 Webhooks** (`POST /api/v1/webhooks/payment`, `POST /api/v1/webhooks/razorpay`): handle `payment.captured`, `order.paid`, and `payment.failed` idempotently, releasing seats/locks, invalidating cache, publishing SSE updates, and triggering refunds (via outbox or async fallback) if a seat hold expired mid-payment.
+- **Background Workers (`internal/worker/`)**:
+  - **`HoldExpirySweeper`** (`hold_expiry_sweeper.go`): runs every `5s` in PostgreSQL to flip expired holds (`status = 'held' AND held_until <= now()`) back to `available`, deletes `seatmap:<showID>`, and publishes `"available"` SSE events from the authoritative server clock.
+  - **`OutboxRelay`** (`outbox_relay.go`): fixed 4-worker pool polling `outbox_events` every `500ms` (`FOR UPDATE SKIP LOCKED`, batch `50`, max `5` attempts before `DEAD_LETTER`) processing `BookingConfirmed` (e-ticket notification) and `RefundRequested` (gateway refund) idempotently.
+- **Redis Cache-Aside (`singleflight` + Raw JSON) & Sliding-Window Rate Limiting**:
+  - `ShowService.GetSeatMap` / `GetSeatMapJSON` caches seat maps under `seatmap:<showID>` (`2 * time.Second` TTL) with `singleflight` miss coalescing, raw JSON pass-through, and graceful PostgreSQL fallback.
+  - `middleware.RateLimit` (`internal/middleware/ratelimit.go`) enforces an atomic Redis Lua sliding window (failing open if Redis is unavailable). Keys by `ratelimit:<scope>:user:<userID>` when authenticated (e.g., `POST /api/v1/bookings`, default `5/min`) and falls back to `ratelimit:<scope>:ip:<ip>` on unauthenticated routes (e.g., `GET /api/v1/shows/{id}/seats`, default `60/min`).
+- **Structured Logging (`slog`)**:
+  - `middleware.RequestLogger` logs HTTP method, URI, status, and duration (with `Unwrap()` and `Flush()` support for SSE streaming), alongside level-gated `slog` logging (`LOG_LEVEL`).
 - **Movie Posters**:
   - Supports external `poster_url` values on creation or local multipart uploads (`POST /api/v1/admin/movies/{id}/poster`, JPEG/PNG/WebP up to 10 MB) served from `GET /uploads/`.
 - **Modern Dark-Mode Frontend (`frontend/`)**:
-  - Built with React, Vite, Tailwind CSS, and React Router, proxying `/api`, `/health`, and `/uploads` to the Go backend.
+  - Built with React 19, Vite, Tailwind CSS, React Router, and `@react-oauth/google` (with `Cross-Origin-Opener-Policy: same-origin-allow-popups` in `vite.config.js` for Google OAuth popups), proxying `/api`, `/health`, and `/uploads` to the Go backend.
 
 ---
 
@@ -31,9 +49,11 @@ A concurrency-safe **Movie Ticket Booking System** built with **Go (`net/http` +
 
 ```text
 movie-booking-system/
-├── cmd/api/main.go                         # Server entrypoint, /api/v1 routes, graceful shutdown
+├── cmd/api/main.go                         # Server entrypoint, /api/v1 routes, workers, graceful shutdown
 ├── internal/
-│   ├── config/config.go                    # Environment configuration loader (.env)
+│   ├── config/
+│   │   ├── config.go                       # Environment configuration loader (.env)
+│   │   └── config_test.go                  # Config validation tests (incl. distinct OTP_SECRET)
 │   ├── database/
 │   │   ├── db.go                           # pgxpool PostgreSQL connection setup
 │   │   └── redis.go                        # go-redis/v9 client setup & Ping health check
@@ -42,42 +62,79 @@ movie-booking-system/
 │   │   ├── catalogue.go
 │   │   ├── catalogue_test.go
 │   │   ├── lock.go                         # SeatLockProvider interface (LockAll, HoldsAll, UnlockAll)
+│   │   ├── payment.go                      # Payment, outbox, Razorpay webhook & callback types
 │   │   ├── role.go                         # RoleCustomer, RolePartner, RolePlatformAdmin
-│   │   └── user.go
+│   │   └── user.go                         # User & auth provider types
 │   ├── lock/
 │   │   ├── redis_lock.go                   # RedisSeatLockProvider with atomic Lua scripts
 │   │   └── redis_lock_test.go              # Contention (1,000 goroutines), rollback, TTL, unlock tests
+│   ├── notification/
+│   │   ├── email_sender.go                 # ResendEmailSender (REST) & LogEmailSender (local dev)
+│   │   └── email_sender_test.go
+│   ├── payment/
+│   │   ├── mock_gateway.go                 # Local mock payment & refund gateway
+│   │   ├── razorpay_gateway.go             # Razorpay Orders, Refunds & HMAC signature verification
+│   │   └── razorpay_gateway_test.go
 │   ├── repository/                         # PostgreSQL queries & transactions (pgx/v5)
 │   │   ├── booking_repo.go
 │   │   ├── catalogue_repo.go
+│   │   ├── payment_repo.go
 │   │   ├── show_overlap_test.go
 │   │   └── user_repo.go
-│   ├── service/                            # Business logic, JWT/bcrypt, Redis cache & locks
-│   │   ├── auth_service.go
+│   ├── service/                            # Business logic, auth, payments, Redis cache/locks/PubSub
+│   │   ├── auth_service.go                 # JWT/bcrypt, Google Sign-In, Email OTP + Redis scripts
 │   │   ├── auth_service_test.go
-│   │   ├── booking_service.go              # Redis locking + compensation + PostgreSQL fallback
+│   │   ├── booking_service.go              # Redis locking + compensation + DB fallback + SSE events
 │   │   ├── booking_service_test.go
 │   │   ├── booking_concurrency_test.go     # 1,000-goroutine stampede & FLUSHDB guard tests
+│   │   ├── google_verifier.go              # Google ID token verifier (google.golang.org/api/idtoken)
 │   │   ├── partner_service.go
-│   │   ├── show_service.go                 # Cache-Aside seat map caching (seatmap:<showID>, 2s TTL)
+│   │   ├── payment_service.go              # Idempotent payments, webhooks, refunds, SSE events
+│   │   ├── payment_service_test.go
+│   │   ├── payment_webhook_test.go
+│   │   ├── payment_integration_test.go
+│   │   ├── seat_events.go                  # SeatUpdateEvent & resilient RedisSeatEventPublisher
+│   │   ├── show_service.go                 # Cache-Aside seat map (seatmap:<showID>, 2s TTL, singleflight)
 │   │   └── show_service_test.go
-│   ├── handler/                            # HTTP JSON & multipart handlers
-│   └── middleware/
-│       ├── auth.go                         # JWT auth & RequireRoles RBAC middleware
-│       ├── logger.go                       # RequestLogger HTTP method/URI/status/duration middleware
-│       └── logger_test.go
+│   ├── handler/                            # HTTP JSON, multipart & SSE handlers
+│   │   ├── admin_catalogue_handler.go
+│   │   ├── auth_handler.go                 # Register, Login, GoogleLogin, SendOTP, VerifyOTP, Profile
+│   │   ├── auth_handler_test.go
+│   │   ├── booking_handler.go
+│   │   ├── booking_handler_test.go
+│   │   ├── browse_handler.go
+│   │   ├── partner_handler.go
+│   │   ├── payment_handler.go
+│   │   ├── payment_handler_test.go
+│   │   ├── show_handler.go                 # GET /api/v1/shows/{id}/seats/stream (SSE + heartbeat)
+│   │   ├── show_handler_test.go            # SSE delivery, heartbeat & goroutine-leak tests
+│   │   ├── webhook_handler.go
+│   │   └── webhook_handler_test.go
+│   ├── middleware/
+│   │   ├── auth.go                         # JWT RequireAuth & RequireRoles RBAC middleware
+│   │   ├── logger.go                       # RequestLogger with Unwrap() & Flush() for SSE
+│   │   ├── logger_test.go
+│   │   ├── ratelimit.go                    # Redis Lua sliding-window rate limiter (fail-open)
+│   │   └── ratelimit_test.go
+│   └── worker/
+│       ├── hold_expiry_sweeper.go          # Releases expired holds every 5s & broadcasts SSE updates
+│       ├── hold_expiry_sweeper_test.go
+│       ├── outbox_relay.go                 # 4-worker outbox poller (500ms, SKIP LOCKED)
+│       └── outbox_relay_test.go
 ├── migrations/
-│   ├── schema.sql                          # Consolidated complete PostgreSQL schema (all 11 tables)
+│   ├── schema.sql                          # Consolidated PostgreSQL schema (all 11 tables, incl. 006)
 │   ├── 001_init_schema.sql                 # movies, theatres, screens, seats, shows, show_seats
 │   ├── 002_users_and_bookings.sql          # users, bookings, payments, show_seats.held_by
 │   ├── 003_booking_seats.sql               # bookings.seat_count & booking_seats
 │   ├── 003_partner_rbac.sql                # Uppercase RBAC roles & theatre partner ownership
 │   ├── 004_movie_poster_url.sql            # movies.poster_url column
 │   ├── 004_payments_and_outbox.sql         # payments gateway_ref/status & outbox_events
-│   └── 005_cities_and_theatre_pending.sql  # cities table & theatre default PENDING_APPROVAL
+│   ├── 005_cities_and_theatre_pending.sql  # cities table & theatre default PENDING_APPROVAL
+│   └── 006_auth_providers_and_otp.sql      # users auth_provider, email_verified, google_sub, nullable password_hash
 ├── uploads/posters/                        # Uploaded movie poster images served at /uploads/
 ├── docs/openapi.json                       # OpenAPI 3.0 specification
-├── frontend/                               # React + Vite + Tailwind CSS + React Router UI
+├── frontend/                               # React 19 + Vite + Tailwind CSS + React Router UI
+│   └── .env.example                        # Public frontend env vars (VITE_RAZORPAY_KEY_ID, VITE_GOOGLE_CLIENT_ID)
 ├── loadtest/release_day_spike.js           # Grafana k6 release-day spike test
 ├── scripts/
 │   ├── seed_loadtest.go                    # 10k-user / 120-seat PostgreSQL seeder (pgx.CopyFrom)
@@ -85,7 +142,8 @@ movie-booking-system/
 ├── Dockerfile                              # Multi-stage Go 1.26 -> Alpine 3.20 static binary build
 ├── Makefile                                # POSIX/WSL shortcuts (up, migrate, test-race, loadtest-10k)
 ├── docker-compose.yaml                     # PostgreSQL 16 (5433), Redis 7 (6380), and Go API (8080)
-└── .env                                    # Local environment variables
+├── .env.example                            # Backend environment variable template
+└── .env                                    # Local environment variables (gitignored)
 ```
 
 ---
@@ -95,6 +153,41 @@ movie-booking-system/
 - **Go** `1.26+`
 - **Node.js** `18+` & **npm**
 - **Docker** (for PostgreSQL 16 and Redis 7)
+
+---
+
+## Environment Configuration
+
+Copy the templates before starting locally:
+```powershell
+Copy-Item .env.example .env
+Copy-Item frontend\.env.example frontend\.env
+```
+
+### Backend (`.env`)
+| Variable | Required | Default / Notes |
+|---|---|---|
+| `APP_PORT` | Yes | `8080` |
+| `LOG_LEVEL` | No | `INFO` (`DEBUG`, `INFO`, `WARN`, `ERROR`) |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE` | Yes | Local Docker maps PostgreSQL to `127.0.0.1:5433` (`booking_user` / `booking_pass` / `booking_db` / `disable`) |
+| `DB_MAX_CONNS` | No | `10` |
+| `REDIS_ADDR` | Yes | `127.0.0.1:6380` (Docker internal: `redis:6379`) |
+| `JWT_SECRET` | Yes | Signing key for JWTs |
+| `OTP_SECRET` | Optional | Must be **distinct** from `JWT_SECRET` when set; required to enable Email OTP sign-in |
+| `GOOGLE_CLIENT_ID` | Optional | Leave empty to disable `/api/v1/auth/google` (`503`) |
+| `RESEND_API_KEY` | Optional | Leave empty to use `LogEmailSender` (prints OTP codes to server logs in local dev) |
+| `EMAIL_FROM` | Optional | `CineBook <onboarding@resend.dev>` |
+| `RATE_LIMIT_BOOKINGS` | No | `5` requests/minute (keyed by `userID`) |
+| `RATE_LIMIT_SHOWS_SEATS` | No | `60` requests/minute (keyed by client IP) |
+| `WEBHOOK_SECRET` | No | `dev-webhook-secret-change-in-production` |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Optional | Leave `RAZORPAY_KEY_ID` empty to use `MockPaymentGateway` |
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | No | Seeded platform admin (`Platform Admin` / `admin@cinebook.in` / `Admin@12345`) |
+
+### Frontend (`frontend/.env`)
+| Variable | Notes |
+|---|---|
+| `VITE_RAZORPAY_KEY_ID` | Public Razorpay Key ID for Checkout SDK. Never put `RAZORPAY_KEY_SECRET` or `RAZORPAY_WEBHOOK_SECRET` here. |
+| `VITE_GOOGLE_CLIENT_ID` | Public Google OAuth Client ID (same value as backend `GOOGLE_CLIENT_ID`). |
 
 ---
 
@@ -122,12 +215,13 @@ Verify the containerized API is healthy at **http://localhost:8080/health** (`{"
    ```powershell
    docker compose up -d postgres redis
    ```
-   *(Docker maps PostgreSQL `5432` to host port `5433` and Redis `6379` to host port `6380`, matching `docker-compose.yaml` and `.env`.)*
+   *(Docker maps PostgreSQL `5432` to host port `5433` and Redis `6379` to host port `6380`, matching `docker-compose.yaml` and `.env.example`.)*
 
 2. Apply SQL Schema (on an existing/uninitialized DB):
    ```powershell
    Get-Content migrations/schema.sql | docker exec -i movie_postgres psql -U booking_user -d booking_db
    ```
+   *(If upgrading an older database created before auth-provider/OTP support, apply [migrations/006_auth_providers_and_otp.sql](migrations/006_auth_providers_and_otp.sql).)*
 
 3. Start the Go API Server (`:8080`):
    ```powershell
@@ -147,10 +241,9 @@ Open **http://localhost:5173** in your browser.
 
 ## Promoting Users to `PLATFORM_ADMIN`
 
-New registrations via `POST /api/v1/auth/register` support `CUSTOMER` (default) or `PARTNER`. To test Platform Admin flows, promote a user's role in PostgreSQL and log in again:
+New registrations via `POST /api/v1/auth/register` support `CUSTOMER` (default) or `PARTNER`. The API also seeds an admin account from `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` on startup. To promote an existing user in PostgreSQL, run:
 
 ```powershell
-# Promote to PLATFORM_ADMIN
 docker exec -it movie_postgres psql -U booking_user -d booking_db -c "UPDATE users SET role = 'PLATFORM_ADMIN' WHERE email = 'admin@example.com';"
 ```
 
@@ -163,11 +256,15 @@ docker exec -it movie_postgres psql -U booking_user -d booking_db -c "UPDATE use
 |---|---|---|
 | `GET` | `/health` | PostgreSQL connectivity check and Redis availability status |
 | `POST` | `/api/v1/auth/register` | Register a new `CUSTOMER` or `PARTNER` account |
-| `POST` | `/api/v1/auth/login` | Authenticate and receive JWT |
+| `POST` | `/api/v1/auth/login` | Authenticate with email/password and receive JWT |
+| `POST` | `/api/v1/auth/google` | Verify Google ID token and sign in / create `CUSTOMER` account |
+| `POST` | `/api/v1/auth/otp/send` | Send a 6-digit login OTP (rate-limited by IP and email with `Retry-After`) |
+| `POST` | `/api/v1/auth/otp/verify` | Verify 6-digit OTP and receive JWT |
 | `GET` | `/api/v1/cities` | List supported cities |
 | `GET` | `/api/v1/movies` | List movies (optional `?city=`) |
 | `GET` | `/api/v1/movies/{id}/shows` | List shows for a movie (optional `?city=`) |
-| `GET` | `/api/v1/shows/{id}/seats` | List ordered seats via 2s Redis Cache-Aside with PostgreSQL fallback |
+| `GET` | `/api/v1/shows/{id}/seats` | List ordered seats via 2s Redis Cache-Aside with `singleflight` (IP rate-limited) |
+| `GET` | `/api/v1/shows/{id}/seats/stream` | Live seat-map updates via SSE (`event: connected`, `event: seat_update`, `25s` `: heartbeat`) |
 | `GET` | `/uploads/...` | Serve uploaded movie poster images |
 
 ### Authenticated Profile (All Roles)
@@ -180,10 +277,18 @@ docker exec -it movie_postgres psql -U booking_user -d booking_db -c "UPDATE use
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/v1/bookings` | List authenticated customer's bookings |
-| `POST` | `/api/v1/bookings` | Atomically lock & hold seats for 5 minutes (`PENDING`) |
+| `POST` | `/api/v1/bookings` | Atomically lock & hold seats for 5 minutes (`PENDING`, user-ID rate-limited) |
 | `GET` | `/api/v1/bookings/{id}` | Get booking details & hold expiration |
-| `POST` | `/api/v1/bookings/{id}/confirm` | Confirm booking (`CONFIRMED` or `409` if expired) & release Redis lock |
-| `DELETE` | `/api/v1/bookings/{id}` | Cancel booking, release seats, and unlock Redis keys |
+| `POST` | `/api/v1/bookings/{id}/confirm` | Confirm booking (`CONFIRMED` or `409` if expired), release lock & broadcast SSE update |
+| `POST` | `/api/v1/bookings/{id}/payment` | Initiate idempotent payment charge (requires `Idempotency-Key` header) |
+| `POST` | `/api/v1/payments/verify` | Verify Razorpay Checkout callback signature (non-mutating; webhook is authoritative) |
+| `DELETE` | `/api/v1/bookings/{id}` | Cancel booking, release seats, unlock Redis keys & broadcast SSE update |
+
+### Payment Webhooks (HMAC-SHA256 Authenticated)
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/v1/webhooks/payment` | Process generic payment webhook (`SUCCEEDED` / `FAILED`) idempotently |
+| `POST` | `/api/v1/webhooks/razorpay` | Process Razorpay `payment.captured`, `order.paid`, and `payment.failed` events |
 
 ### Partner (`PARTNER`)
 | Method | Path | Description |
@@ -211,6 +316,11 @@ Run fast unit tests without requiring external services:
 go test -short ./...
 ```
 
+Run SSE handler, booking event publishing, config, email, auth, payment, and worker tests with the race detector (requires `movie_redis` running for Redis integration tests):
+```powershell
+go test -race ./internal/handler ./internal/service ./internal/worker ./internal/middleware ./internal/config ./internal/notification ./internal/payment
+```
+
 Run distributed Redis seat-lock unit & integration tests (requires `movie_redis` running):
 ```powershell
 go test -count=1 -v ./internal/lock/...
@@ -221,8 +331,9 @@ Run the full PostgreSQL + Redis concurrency & booking integration tests (1,000-g
 go test -count=1 -v ./internal/service -run TestBookingConcurrency
 ```
 
-Build the frontend for production:
+Build the backend & frontend for production:
 ```powershell
+go build ./cmd/api
 cd frontend
 npm run build
 ```
