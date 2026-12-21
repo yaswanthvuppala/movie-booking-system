@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -12,6 +13,39 @@ import (
 	"movie-booking-system/internal/domain"
 	"movie-booking-system/internal/payment"
 )
+
+type recordedSeatEvent struct {
+	showID    uuid.UUID
+	seatIDs   []uuid.UUID
+	status    string
+	heldUntil *time.Time
+}
+
+type stubSeatEventPublisher struct {
+	mu     sync.Mutex
+	events []recordedSeatEvent
+}
+
+func (p *stubSeatEventPublisher) PublishSeatUpdate(_ context.Context, showID uuid.UUID, seatIDs []uuid.UUID, status string, heldUntil *time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	copied := make([]uuid.UUID, len(seatIDs))
+	copy(copied, seatIDs)
+	p.events = append(p.events, recordedSeatEvent{
+		showID:    showID,
+		seatIDs:   copied,
+		status:    status,
+		heldUntil: heldUntil,
+	})
+}
+
+func (p *stubSeatEventPublisher) snapshot() []recordedSeatEvent {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]recordedSeatEvent, len(p.events))
+	copy(out, p.events)
+	return out
+}
 
 type stubPaymentRepo struct {
 	paymentsByKey map[string]*domain.Payment
@@ -334,4 +368,107 @@ func TestPaymentService_VerifyCheckoutCallback(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected error when active gateway does not support checkout signature verification")
 	}
+}
+
+func TestPaymentService_PublishesSeatUpdatesForRazorpayWebhooks(t *testing.T) {
+	ctx := context.Background()
+	const secret = "rzp-seat-events-secret"
+	showID := uuid.New()
+	seatA := uuid.New()
+	seatB := uuid.New()
+
+	makeEnvelope := func(event, payID, orderID, status string) ([]byte, string, domain.RazorpayWebhookEnvelope) {
+		env := domain.RazorpayWebhookEnvelope{
+			Event: event,
+			Payload: domain.RazorpayWebhookPayload{
+				Payment: &domain.RazorpayPaymentContainer{
+					Entity: domain.RazorpayPaymentEntity{
+						ID:      payID,
+						OrderID: orderID,
+						Status:  status,
+					},
+				},
+			},
+		}
+		raw, _ := json.Marshal(env)
+		return raw, signWebhookPayload(secret, raw), env
+	}
+
+	t.Run("payment.captured confirmed publishes booked for all SeatIDs", func(t *testing.T) {
+		pub := &stubSeatEventPublisher{}
+		repo := &stubPaymentRepo{
+			paymentsByKey: make(map[string]*domain.Payment),
+			webhookRes: &domain.WebhookResult{
+				Payment:       &domain.Payment{ID: uuid.New(), BookingID: uuid.New(), Status: domain.PaymentStatusSucceeded},
+				BookingStatus: domain.BookingStatusConfirmed,
+				ShowID:        showID,
+				SeatIDs:       []uuid.UUID{seatA, seatB},
+			},
+		}
+		svc := NewPaymentService(repo, payment.NewMockPaymentGateway(), nil, nil, secret)
+		svc.SetSeatEventPublisher(pub)
+
+		raw, sig, env := makeEnvelope("payment.captured", "pay_1", "order_1", "captured")
+		if _, err := svc.ProcessRazorpayWebhook(ctx, raw, sig, env); err != nil {
+			t.Fatalf("ProcessRazorpayWebhook failed: %v", err)
+		}
+
+		events := pub.snapshot()
+		if len(events) != 1 || events[0].showID != showID || events[0].status != "booked" || len(events[0].seatIDs) != 2 || events[0].heldUntil != nil {
+			t.Fatalf("unexpected published events: %+v", events)
+		}
+	})
+
+	t.Run("payment.failed publishes available only for ReleasedSeatIDs", func(t *testing.T) {
+		pub := &stubSeatEventPublisher{}
+		repo := &stubPaymentRepo{
+			paymentsByKey: make(map[string]*domain.Payment),
+			webhookRes: &domain.WebhookResult{
+				Payment:         &domain.Payment{ID: uuid.New(), BookingID: uuid.New(), Status: domain.PaymentStatusFailed},
+				BookingStatus:   domain.BookingStatusFailed,
+				ShowID:          showID,
+				SeatIDs:         []uuid.UUID{seatA, seatB},
+				ReleasedSeatIDs: []uuid.UUID{seatA},
+			},
+		}
+		svc := NewPaymentService(repo, payment.NewMockPaymentGateway(), nil, nil, secret)
+		svc.SetSeatEventPublisher(pub)
+
+		raw, sig, env := makeEnvelope("payment.failed", "pay_2", "order_2", "failed")
+		if _, err := svc.ProcessRazorpayWebhook(ctx, raw, sig, env); err != nil {
+			t.Fatalf("ProcessRazorpayWebhook failed: %v", err)
+		}
+
+		events := pub.snapshot()
+		if len(events) != 1 || events[0].status != "available" || len(events[0].seatIDs) != 1 || events[0].seatIDs[0] != seatA {
+			t.Fatalf("unexpected published events: %+v", events)
+		}
+	})
+
+	t.Run("expired-hold rollback skips publish when ReleasedSeatIDs is empty", func(t *testing.T) {
+		pub := &stubSeatEventPublisher{}
+		repo := &stubPaymentRepo{
+			paymentsByKey: make(map[string]*domain.Payment),
+			webhookRes: &domain.WebhookResult{
+				Payment:           &domain.Payment{ID: uuid.New(), BookingID: uuid.New(), Status: domain.PaymentStatusRefunded},
+				BookingStatus:     domain.BookingStatusFailed,
+				ShowID:            showID,
+				SeatIDs:           []uuid.UUID{seatA},
+				ReleasedSeatIDs:   nil,
+				RefundRequired:    true,
+				OutboxEventPlaced: true,
+			},
+		}
+		svc := NewPaymentService(repo, payment.NewMockPaymentGateway(), nil, nil, secret)
+		svc.SetSeatEventPublisher(pub)
+
+		raw, sig, env := makeEnvelope("payment.captured", "pay_3", "order_3", "captured")
+		if _, err := svc.ProcessRazorpayWebhook(ctx, raw, sig, env); err != nil {
+			t.Fatalf("ProcessRazorpayWebhook failed: %v", err)
+		}
+
+		if events := pub.snapshot(); len(events) != 0 {
+			t.Fatalf("expected 0 published events when ReleasedSeatIDs is empty, got %+v", events)
+		}
+	})
 }

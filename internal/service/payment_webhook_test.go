@@ -250,6 +250,7 @@ func TestPaymentWebhookSuite(t *testing.T) {
 		middleware.RequireAuth(authSvc)(middleware.RequireRoles(domain.RoleCustomer)(http.HandlerFunc(paymentHandler.InitiatePayment))),
 	)
 	mux.HandleFunc("POST /api/v1/webhooks/payment", paymentHandler.HandleWebhook)
+	mux.HandleFunc("POST /api/v1/webhooks/razorpay", paymentHandler.HandleRazorpayWebhook)
 
 	t.Run("1_DuplicateIdempotencyKeyCreatesSingleDBRow", func(t *testing.T) {
 		resetSeatAndPayments(t, ctx, env)
@@ -424,6 +425,18 @@ func TestPaymentWebhookSuite(t *testing.T) {
 
 		refundsBefore := len(gw.RefundCalls())
 
+		// Subscribe to verify User 1's late webhook does NOT falsely emit "available" for F7 while User 2 holds it.
+		channel := service.SeatUpdatesChannel(env.showID)
+		pubsub := env.rdb.Subscribe(ctx, channel)
+		defer func() {
+			_ = pubsub.Unsubscribe(context.Background(), channel)
+			_ = pubsub.Close()
+		}()
+		if _, err := pubsub.Receive(ctx); err != nil {
+			t.Fatalf("subscribe ack failed: %v", err)
+		}
+		msgCh := pubsub.Channel()
+
 		// User 1's SUCCEEDED webhook arrives late.
 		rawBody, _ := json.Marshal(domain.PaymentWebhookPayload{
 			PaymentID: payment1.ID,
@@ -437,6 +450,12 @@ func TestPaymentWebhookSuite(t *testing.T) {
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200 OK on late webhook, got %d: %s", rec.Code, rec.Body.String())
+		}
+
+		select {
+		case msg := <-msgCh:
+			t.Fatalf("unexpected seat_update event emitted while User 2 holds F7: %s", msg.Payload)
+		case <-time.After(150 * time.Millisecond):
 		}
 
 		// Assert User 1's booking is FAILED, payment is REFUNDED, and gateway Refund was triggered.
@@ -505,6 +524,126 @@ func TestPaymentWebhookSuite(t *testing.T) {
 		}
 		if f7Status != "booked" {
 			t.Fatalf("expected seat F7 status booked, got %s", f7Status)
+		}
+	})
+
+	t.Run("5_RazorpayCapturedAndFailedPublishSeatUpdates", func(t *testing.T) {
+		channel := service.SeatUpdatesChannel(env.showID)
+		cacheKey := fmt.Sprintf("seatmap:%s", env.showID)
+		pubsub := env.rdb.Subscribe(ctx, channel)
+		defer func() {
+			_ = pubsub.Unsubscribe(context.Background(), channel)
+			_ = pubsub.Close()
+		}()
+		if _, err := pubsub.Receive(ctx); err != nil {
+			t.Fatalf("subscribe ack failed: %v", err)
+		}
+		msgCh := pubsub.Channel()
+
+		drainMessages := func() {
+			for {
+				select {
+				case <-msgCh:
+				default:
+					return
+				}
+			}
+		}
+
+		cases := []struct {
+			name       string
+			event      string
+			orderID    string
+			paymentID  string
+			rzpStatus  string
+			wantStatus string
+		}{
+			{
+				name:       "payment.captured",
+				event:      "payment.captured",
+				orderID:    "order_PubCap_" + uuid.NewString()[:8],
+				paymentID:  "pay_PubCap_" + uuid.NewString()[:8],
+				rzpStatus:  "captured",
+				wantStatus: "booked",
+			},
+			{
+				name:       "payment.failed",
+				event:      "payment.failed",
+				orderID:    "order_PubFail_" + uuid.NewString()[:8],
+				paymentID:  "pay_PubFail_" + uuid.NewString()[:8],
+				rzpStatus:  "failed",
+				wantStatus: "available",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				resetSeatAndPayments(t, ctx, env)
+
+				booking, err := bookingSvc.HoldSeats(ctx, env.user1.ID, env.showID, []uuid.UUID{env.seatF7})
+				if err != nil {
+					t.Fatalf("HoldSeats failed: %v", err)
+				}
+				p, _, err := paymentSvc.InitiatePayment(ctx, env.user1.ID, booking.ID, "rzp-sse-"+uuid.NewString())
+				if err != nil {
+					t.Fatalf("InitiatePayment failed: %v", err)
+				}
+				if _, err := paymentRepo.UpdateGatewayRef(ctx, p.ID, tc.orderID); err != nil {
+					t.Fatalf("UpdateGatewayRef failed: %v", err)
+				}
+
+				// Ignore the "held" message emitted by HoldSeats above.
+				time.Sleep(50 * time.Millisecond)
+				drainMessages()
+
+				if err := env.rdb.Set(ctx, cacheKey, `[]`, time.Minute).Err(); err != nil {
+					t.Fatalf("seed seatmap cache: %v", err)
+				}
+
+				rawBody, _ := json.Marshal(domain.RazorpayWebhookEnvelope{
+					Event: tc.event,
+					Payload: domain.RazorpayWebhookPayload{
+						Payment: &domain.RazorpayPaymentContainer{
+							Entity: domain.RazorpayPaymentEntity{
+								ID:      tc.paymentID,
+								OrderID: tc.orderID,
+								Status:  tc.rzpStatus,
+							},
+						},
+					},
+				})
+
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/razorpay", bytes.NewReader(rawBody))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-Razorpay-Signature", computeHMAC(webhookSecret, rawBody))
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+
+				if rec.Code != http.StatusOK {
+					t.Fatalf("expected 200 OK for %s webhook, got %d: %s", tc.event, rec.Code, rec.Body.String())
+				}
+
+				exists, err := env.rdb.Exists(ctx, cacheKey).Result()
+				if err != nil {
+					t.Fatalf("check cache invalidation: %v", err)
+				}
+				if exists != 0 {
+					t.Fatalf("expected seatmap cache %s to be deleted after %s", cacheKey, tc.event)
+				}
+
+				select {
+				case msg := <-msgCh:
+					var evt service.SeatUpdateEvent
+					if err := json.Unmarshal([]byte(msg.Payload), &evt); err != nil {
+						t.Fatalf("unmarshal event: %v", err)
+					}
+					if evt.ShowID != env.showID || evt.Status != tc.wantStatus || len(evt.SeatIDs) != 1 || evt.SeatIDs[0] != env.seatF7 || evt.HeldUntil != nil {
+						t.Fatalf("unexpected %s event: %+v", tc.event, evt)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatalf("timed out waiting for %s seat_update event", tc.event)
+				}
+			})
 		}
 	})
 }

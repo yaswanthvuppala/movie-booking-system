@@ -247,22 +247,17 @@ func (r *PaymentRepo) ProcessPaymentWebhook(ctx context.Context, payload domain.
 		}
 		payment.Status = domain.PaymentStatusFailed
 
+		var releasedSeatIDs []uuid.UUID
 		if bookingStatus == domain.BookingStatusPending {
 			if _, err := tx.Exec(ctx, `UPDATE bookings SET status = $2 WHERE id = $1`, payment.BookingID, domain.BookingStatusFailed); err != nil {
 				return nil, fmt.Errorf("mark booking failed: %w", err)
 			}
 			bookingStatus = domain.BookingStatusFailed
 
-			if len(seatStrings) > 0 {
-				if _, err := tx.Exec(
-					ctx,
-					`UPDATE show_seats
-					 SET status = 'available', held_by = NULL, held_until = NULL
-					 WHERE show_id = $1 AND held_by = $2 AND status = 'held' AND seat_id = ANY($3::uuid[])`,
-					showID, bookingUserID, seatStrings,
-				); err != nil {
-					return nil, fmt.Errorf("release seats on failed payment: %w", err)
-				}
+			var releaseErr error
+			releasedSeatIDs, releaseErr = releaseHeldSeats(ctx, tx, showID, bookingUserID, seatStrings)
+			if releaseErr != nil {
+				return nil, fmt.Errorf("release seats on failed payment: %w", releaseErr)
 			}
 		}
 
@@ -270,11 +265,12 @@ func (r *PaymentRepo) ProcessPaymentWebhook(ctx context.Context, payload domain.
 			return nil, fmt.Errorf("commit failed payment webhook tx: %w", err)
 		}
 		return &domain.WebhookResult{
-			Payment:       payment,
-			BookingStatus: bookingStatus,
-			ShowID:        showID,
-			UserID:        bookingUserID,
-			SeatIDs:       seatIDs,
+			Payment:         payment,
+			BookingStatus:   bookingStatus,
+			ShowID:          showID,
+			UserID:          bookingUserID,
+			SeatIDs:         seatIDs,
+			ReleasedSeatIDs: releasedSeatIDs,
 		}, nil
 	}
 
@@ -403,16 +399,9 @@ func finalizeRefundTx(
 	seatStrings []string,
 	refundGatewayRef string,
 ) (*domain.WebhookResult, error) {
-	if len(seatStrings) > 0 {
-		if _, err := tx.Exec(
-			ctx,
-			`UPDATE show_seats
-			 SET status = 'available', held_by = NULL, held_until = NULL
-			 WHERE show_id = $1 AND held_by = $2 AND status = 'held' AND seat_id = ANY($3::uuid[])`,
-			showID, userID, seatStrings,
-		); err != nil {
-			return nil, fmt.Errorf("release expired user holds: %w", err)
-		}
+	releasedSeatIDs, err := releaseHeldSeats(ctx, tx, showID, userID, seatStrings)
+	if err != nil {
+		return nil, fmt.Errorf("release expired user holds: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE bookings SET status = $2 WHERE id = $1`, payment.BookingID, domain.BookingStatusFailed); err != nil {
@@ -469,9 +458,47 @@ func finalizeRefundTx(
 		ShowID:            showID,
 		UserID:            userID,
 		SeatIDs:           seatIDs,
+		ReleasedSeatIDs:   releasedSeatIDs,
 		RefundRequired:    true,
 		OutboxEventPlaced: true,
 	}, nil
+}
+
+func releaseHeldSeats(
+	ctx context.Context,
+	tx pgx.Tx,
+	showID, userID uuid.UUID,
+	seatStrings []string,
+) ([]uuid.UUID, error) {
+	if len(seatStrings) == 0 {
+		return nil, nil
+	}
+
+	rows, err := tx.Query(
+		ctx,
+		`UPDATE show_seats
+		 SET status = 'available', held_by = NULL, held_until = NULL
+		 WHERE show_id = $1 AND held_by = $2 AND status = 'held' AND seat_id = ANY($3::uuid[])
+		 RETURNING seat_id`,
+		showID, userID, seatStrings,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	released := make([]uuid.UUID, 0, len(seatStrings))
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		released = append(released, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return released, nil
 }
 
 func lockPaymentForWebhook(ctx context.Context, tx pgx.Tx, payload domain.PaymentWebhookPayload) (*domain.Payment, error) {

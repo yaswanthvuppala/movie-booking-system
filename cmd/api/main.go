@@ -83,9 +83,12 @@ func main() {
 		log.Println("payment gateway: Mock")
 	}
 
+	seatEventPublisher := service.NewRedisSeatEventPublisher(rdb)
 	partnerService := service.NewPartnerService(theatreRepo, screenRepo, showRepo)
 	bookingService := service.NewBookingService(bookingRepo, seatLockProvider, rdb)
+	bookingService.SetSeatEventPublisher(seatEventPublisher)
 	paymentService := service.NewPaymentService(paymentRepo, paymentGateway, seatLockProvider, rdb, webhookSecret)
+	paymentService.SetSeatEventPublisher(seatEventPublisher)
 	showService := service.NewShowService(showRepo, rdb)
 
 	adminCatalogueHandler := handler.NewAdminCatalogueHandler(movieRepo, theatreRepo, cityRepo)
@@ -190,12 +193,17 @@ func main() {
 
 	notificationHandler := worker.NewNotificationHandlerWithGateway(paymentGateway)
 	outboxRelay := worker.NewOutboxRelay(pool, notificationHandler, 4)
+	holdExpirySweeper := worker.NewHoldExpirySweeper(pool, rdb, seatEventPublisher, 5*time.Second)
 
 	var relayWg sync.WaitGroup
-	relayWg.Add(1)
+	relayWg.Add(2)
 	go func() {
 		defer relayWg.Done()
 		outboxRelay.Start(ctx)
+	}()
+	go func() {
+		defer relayWg.Done()
+		holdExpirySweeper.Start(ctx)
 	}()
 
 	go func() {

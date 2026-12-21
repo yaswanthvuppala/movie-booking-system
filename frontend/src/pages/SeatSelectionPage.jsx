@@ -44,7 +44,7 @@ export default function SeatSelectionPage() {
   useEffect(() => {
     let active = true;
     let eventSource = null;
-    let hasConnectedOnce = false;
+    let hadError = false;
 
     async function init() {
       await loadSeats({ isActive: () => active });
@@ -52,15 +52,19 @@ export default function SeatSelectionPage() {
 
       eventSource = new EventSource(`/api/v1/shows/${showId}/seats/stream`);
 
-      eventSource.addEventListener('connected', () => {
+      eventSource.onerror = () => {
         if (!active) return;
-        if (hasConnectedOnce) {
-          // Re-sync after a reconnect so no updates dropped while disconnected are missed.
+        hadError = true;
+      };
+
+      eventSource.onopen = () => {
+        if (!active) return;
+        if (hadError) {
+          // Re-sync once after recovering from an SSE/Redis interruption.
+          hadError = false;
           loadSeats({ silent: true, isActive: () => active });
-        } else {
-          hasConnectedOnce = true;
         }
-      });
+      };
 
       eventSource.addEventListener('seat_update', (event) => {
         if (!active) return;

@@ -23,6 +23,7 @@ type PaymentService struct {
 	gateway       domain.PaymentGateway
 	lockProvider  domain.SeatLockProvider
 	rdb           *redis.Client
+	publisher     SeatEventPublisher
 	webhookSecret []byte
 	refundWg      sync.WaitGroup
 }
@@ -39,7 +40,16 @@ func NewPaymentService(
 		gateway:       gateway,
 		lockProvider:  lockProvider,
 		rdb:           rdb,
+		publisher:     NewRedisSeatEventPublisher(rdb),
 		webhookSecret: []byte(webhookSecret),
+	}
+}
+
+// SetSeatEventPublisher overrides the default RedisSeatEventPublisher so callers
+// can share a single publisher instance across services or inject a test stub.
+func (s *PaymentService) SetSeatEventPublisher(pub SeatEventPublisher) {
+	if pub != nil {
+		s.publisher = pub
 	}
 }
 
@@ -289,6 +299,26 @@ func (s *PaymentService) finalizeWebhookPostCommit(
 			log.Printf("warning: redis DEL failed for key %s on webhook: %v", cacheKey, err)
 		}
 	}
+
+	switch {
+	case res.BookingStatus == domain.BookingStatusConfirmed && res.ShowID != uuid.Nil && len(res.SeatIDs) > 0:
+		s.publishSeatUpdate(ctx, res.ShowID, res.SeatIDs, "booked", nil)
+	case res.BookingStatus == domain.BookingStatusFailed && res.ShowID != uuid.Nil && len(res.ReleasedSeatIDs) > 0:
+		s.publishSeatUpdate(ctx, res.ShowID, res.ReleasedSeatIDs, "available", nil)
+	}
+}
+
+func (s *PaymentService) publishSeatUpdate(
+	ctx context.Context,
+	showID uuid.UUID,
+	seatIDs []uuid.UUID,
+	status string,
+	heldUntil *time.Time,
+) {
+	if s.publisher == nil {
+		return
+	}
+	s.publisher.PublishSeatUpdate(ctx, showID, seatIDs, status, heldUntil)
 }
 
 func (s *PaymentService) dispatchAsyncRefund(req domain.RefundRequest) {

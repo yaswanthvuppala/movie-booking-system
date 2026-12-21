@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -14,27 +12,13 @@ import (
 	"movie-booking-system/internal/domain"
 )
 
-// SeatUpdateEvent is published to Redis Pub/Sub channel seat-updates:<showID>
-// whenever a booking mutation changes seat state.
-type SeatUpdateEvent struct {
-	ShowID    uuid.UUID   `json:"show_id"`
-	SeatIDs   []uuid.UUID `json:"seat_ids"`
-	Status    string      `json:"status"`
-	HeldUntil *time.Time  `json:"held_until,omitempty"`
-	Timestamp time.Time   `json:"timestamp"`
-}
-
-// SeatUpdatesChannel returns the Redis Pub/Sub channel name for a show's live seat updates.
-func SeatUpdatesChannel(showID uuid.UUID) string {
-	return fmt.Sprintf("seat-updates:%s", showID.String())
-}
-
 const seatHoldTTL = 5 * time.Minute
 
 type BookingService struct {
 	repo         domain.BookingRepository
 	lockProvider domain.SeatLockProvider
 	rdb          *redis.Client
+	publisher    SeatEventPublisher
 }
 
 func NewBookingService(
@@ -46,6 +30,15 @@ func NewBookingService(
 		repo:         repo,
 		lockProvider: lockProvider,
 		rdb:          rdb,
+		publisher:    NewRedisSeatEventPublisher(rdb),
+	}
+}
+
+// SetSeatEventPublisher overrides the default RedisSeatEventPublisher so callers
+// can share a single publisher instance across services or inject a test stub.
+func (s *BookingService) SetSeatEventPublisher(pub SeatEventPublisher) {
+	if pub != nil {
+		s.publisher = pub
 	}
 }
 
@@ -177,30 +170,8 @@ func (s *BookingService) publishSeatUpdate(
 	status string,
 	heldUntil *time.Time,
 ) {
-	if s.rdb == nil || showID == uuid.Nil || len(seatIDs) == 0 {
+	if s.publisher == nil {
 		return
 	}
-
-	event := SeatUpdateEvent{
-		ShowID:    showID,
-		SeatIDs:   seatIDs,
-		Status:    status,
-		HeldUntil: heldUntil,
-		Timestamp: time.Now().UTC(),
-	}
-	payload, err := json.Marshal(event)
-	if err != nil {
-		slog.Warn("failed to marshal seat update event", "show_id", showID, "status", status, "error", err)
-		return
-	}
-
-	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-
-	channel := SeatUpdatesChannel(showID)
-	if err := s.rdb.Publish(pubCtx, channel, payload).Err(); err != nil {
-		slog.Warn("redis PUBLISH failed for seat updates", "channel", channel, "status", status, "error", err)
-		return
-	}
-	slog.Debug("seat update published", "channel", channel, "status", status, "seats", len(seatIDs))
+	s.publisher.PublishSeatUpdate(ctx, showID, seatIDs, status, heldUntil)
 }

@@ -427,3 +427,91 @@ func TestBookingService_PublishErrorDoesNotFailBooking(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestRedisSeatEventPublisher_RetriesAndDetachesContext(t *testing.T) {
+	t.Run("retries with backoff on closed port without panicking", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("allocate closed port: %v", err)
+		}
+		closedAddr := ln.Addr().String()
+		_ = ln.Close()
+
+		rdb := redis.NewClient(&redis.Options{
+			Addr:         closedAddr,
+			DialTimeout:  50 * time.Millisecond,
+			ReadTimeout:  50 * time.Millisecond,
+			WriteTimeout: 50 * time.Millisecond,
+		})
+		defer rdb.Close()
+
+		pub := &RedisSeatEventPublisher{
+			rdb:         rdb,
+			timeout:     2 * time.Second,
+			maxAttempts: 2,
+			backoff:     60 * time.Millisecond,
+		}
+
+		start := time.Now()
+		pub.PublishSeatUpdate(context.Background(), uuid.New(), []uuid.UUID{uuid.New()}, "available", nil)
+		elapsed := time.Since(start)
+		if elapsed < 50*time.Millisecond {
+			t.Fatalf("expected retry backoff before returning, elapsed=%v", elapsed)
+		}
+	})
+
+	t.Run("publishes even when caller context is already canceled", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("skipping Redis detached-context test in short mode")
+		}
+
+		_ = godotenv.Load("../../.env")
+		redisAddr := os.Getenv("REDIS_ADDR")
+		if redisAddr == "" {
+			redisAddr = "127.0.0.1:6380"
+		}
+
+		rdb := redis.NewClient(&redis.Options{
+			Addr:         redisAddr,
+			DialTimeout:  2 * time.Second,
+			ReadTimeout:  1 * time.Second,
+			WriteTimeout: 1 * time.Second,
+		})
+		defer rdb.Close()
+
+		if err := rdb.Ping(context.Background()).Err(); err != nil {
+			t.Skipf("skipping test; Redis unavailable at %s: %v", redisAddr, err)
+		}
+
+		showID := uuid.New()
+		seatID := uuid.New()
+		channel := SeatUpdatesChannel(showID)
+		pubsub := rdb.Subscribe(context.Background(), channel)
+		defer func() {
+			_ = pubsub.Unsubscribe(context.Background(), channel)
+			_ = pubsub.Close()
+		}()
+		if _, err := pubsub.Receive(context.Background()); err != nil {
+			t.Fatalf("subscribe ack failed: %v", err)
+		}
+		msgCh := pubsub.Channel()
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		NewRedisSeatEventPublisher(rdb).PublishSeatUpdate(canceledCtx, showID, []uuid.UUID{seatID}, "booked", nil)
+
+		select {
+		case msg := <-msgCh:
+			var evt SeatUpdateEvent
+			if err := json.Unmarshal([]byte(msg.Payload), &evt); err != nil {
+				t.Fatalf("unmarshal event: %v", err)
+			}
+			if evt.ShowID != showID || evt.Status != "booked" || len(evt.SeatIDs) != 1 || evt.SeatIDs[0] != seatID {
+				t.Fatalf("unexpected event: %+v", evt)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected seat update event even when caller context was canceled")
+		}
+	})
+}

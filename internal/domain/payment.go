@@ -122,6 +122,7 @@ type WebhookResult struct {
 	ShowID            uuid.UUID   `json:"show_id,omitempty"`
 	UserID            uuid.UUID   `json:"user_id,omitempty"`
 	SeatIDs           []uuid.UUID `json:"seat_ids,omitempty"`
+	ReleasedSeatIDs   []uuid.UUID `json:"released_seat_ids,omitempty"`
 	AlreadyProcessed  bool        `json:"already_processed"`
 	RefundRequired    bool        `json:"refund_required"`
 	OutboxEventPlaced bool        `json:"outbox_event_placed"`
