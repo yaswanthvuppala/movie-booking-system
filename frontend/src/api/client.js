@@ -20,6 +20,7 @@ async function request(path, options = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
+    err.retryAfter = Number(res.headers.get('Retry-After')) || 0;
     throw err;
   }
 
@@ -37,6 +38,24 @@ export const registerUser = (name, email, password, role = 'CUSTOMER') =>
   request('/api/v1/auth/register', {
     method: 'POST',
     body: JSON.stringify({ name, email, password, role }),
+  });
+
+export const googleLogin = (idToken) =>
+  request('/api/v1/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({ id_token: idToken }),
+  });
+
+export const sendEmailOTP = (email) =>
+  request('/api/v1/auth/otp/send', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+
+export const verifyEmailOTP = (email, code) =>
+  request('/api/v1/auth/otp/verify', {
+    method: 'POST',
+    body: JSON.stringify({ email, code }),
   });
 
 export const getProfile = () => request('/api/v1/profile');
