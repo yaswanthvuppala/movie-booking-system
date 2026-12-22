@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { cancelBooking, getMyBookings } from '../api/client';
+import { SPRING_PILL } from '../lib/motion';
 import MoviePoster from '../components/MoviePoster';
 import StatusBadge from '../components/StatusBadge';
 import GlassCard from '../components/ui/GlassCard';
@@ -109,20 +111,31 @@ export default function MyBookingsPage() {
             { key: 'all', label: `All (${bookings.length})` },
             { key: 'upcoming', label: `Upcoming (${upcomingBookings.length})` },
             { key: 'past', label: `Past (${pastBookings.length})` },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setFilter(tab.key)}
-              className={`px-4 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
-                filter === tab.key
-                  ? 'bg-primary text-on-primary shadow-violet-glow'
-                  : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ].map((tab) => {
+            const isActive = filter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setFilter(tab.key)}
+                className={`relative px-4 py-1.5 rounded-full font-label text-label-md transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                  isActive
+                    ? 'text-on-primary'
+                    : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
+                }`}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="bookings-filter-pill"
+                    transition={SPRING_PILL}
+                    className="absolute inset-0 rounded-full bg-primary shadow-violet-glow"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 

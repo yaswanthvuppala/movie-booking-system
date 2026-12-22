@@ -25,11 +25,11 @@ export default function MoviePoster({ title = 'Movie', language = '', posterUrl 
           alt={`${title} poster`}
           loading="lazy"
           onError={() => setImgError(true)}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          className="w-full h-full object-cover transition-transform ease-ios-sheet duration-500 group-hover:scale-105"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-bg-primary/70 via-transparent to-transparent pointer-events-none" />
         {!compact && language && (
-          <span className="absolute top-3 right-3 rounded-full bg-bg-secondary/80 backdrop-blur-md border border-white/15 px-2.5 py-0.5 font-label text-label-sm text-on-surface">
+          <span className="absolute top-3 right-3 rounded-full bg-bg-secondary/75 backdrop-blur-lg backdrop-saturate-150 border border-white/15 px-2.5 py-0.5 font-label text-label-sm text-on-surface">
             {language}
           </span>
         )}

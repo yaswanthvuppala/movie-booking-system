@@ -39,7 +39,7 @@ export default function Input({
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
             aria-label={showPassword ? 'Hide password' : 'Show password'}
-            className="absolute right-2.5 p-1.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-white/[0.06] transition-colors"
+            className="absolute right-2.5 p-1.5 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-white/[0.06] transition-[transform,background-color,color] ease-ios-micro duration-state-change active:scale-[0.97]"
           >
             <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
               {showPassword ? 'visibility_off' : 'visibility'}

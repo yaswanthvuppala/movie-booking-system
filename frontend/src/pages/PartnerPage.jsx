@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   createPartnerScreen,
   createPartnerShow,
@@ -7,6 +8,7 @@ import {
   getPartnerTheatres,
 } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { PANEL_VARIANTS, SPRING_PILL } from '../lib/motion';
 import StatusBadge from '../components/StatusBadge';
 import GlassCard from '../components/ui/GlassCard';
 import Button from '../components/ui/Button';
@@ -222,28 +224,39 @@ export default function PartnerPage() {
     return matchesStatus && matchesQuery;
   });
 
-  const sidebarBtn = (id, icon, label) => (
-    <button
-      type="button"
-      onClick={() => {
-        setTab(id);
-        setMessage({ type: '', text: '' });
-      }}
-      className={`flex items-center gap-3 px-4 py-2.5 rounded text-left transition-all duration-state-change whitespace-nowrap ${
-        tab === id
-          ? 'bg-primary-container border border-primary/40 text-on-surface shadow-sm'
-          : 'text-on-surface-variant hover:text-on-surface hover:bg-white/[0.05] border border-transparent'
-      }`}
-    >
-      <span
-        className={`material-symbols-outlined text-[20px] ${tab === id ? 'text-primary-soft' : ''}`}
-        aria-hidden="true"
+  const sidebarBtn = (id, icon, label) => {
+    const isActive = tab === id;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setTab(id);
+          setMessage({ type: '', text: '' });
+        }}
+        className={`relative flex items-center gap-3 px-4 py-2.5 rounded text-left transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] whitespace-nowrap ${
+          isActive
+            ? 'text-on-surface'
+            : 'text-on-surface-variant hover:text-on-surface hover:bg-white/[0.05]'
+        }`}
       >
-        {icon}
-      </span>
-      <span className="font-label text-label-md">{label}</span>
-    </button>
-  );
+        {isActive && (
+          <motion.span
+            layoutId="partner-sidebar-pill"
+            transition={SPRING_PILL}
+            className="absolute inset-0 rounded bg-primary-container border border-primary/40 shadow-sm"
+            aria-hidden="true"
+          />
+        )}
+        <span
+          className={`relative z-10 material-symbols-outlined text-[20px] ${isActive ? 'text-primary-soft' : ''}`}
+          aria-hidden="true"
+        >
+          {icon}
+        </span>
+        <span className="relative z-10 font-label text-label-md">{label}</span>
+      </button>
+    );
+  };
 
   return (
     <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 flex flex-col lg:flex-row gap-8">
@@ -295,9 +308,17 @@ export default function PartnerPage() {
 
         {message.text && <Alert type={message.type}>{message.text}</Alert>}
 
+        <AnimatePresence mode="wait" initial={false}>
         {/* Panel 1: My Theatres */}
         {tab === 'theatres' && (
-          <section className="flex flex-col gap-6">
+          <motion.section
+            key="partner-theatres"
+            variants={PANEL_VARIANTS}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex flex-col gap-6"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h1 className="font-headline text-headline-lg text-on-surface">My Theatres</h1>
@@ -314,20 +335,31 @@ export default function PartnerPage() {
             {theatres.length > 0 && (
               <GlassCard className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  {['ALL', 'ACTIVE', 'PENDING_APPROVAL', 'SUSPENDED'].map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setTheatreStatusFilter(st)}
-                      className={`px-3 py-1.5 rounded-full font-label text-label-sm transition-colors ${
-                        theatreStatusFilter === st
-                          ? 'bg-primary text-on-primary'
-                          : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface'
-                      }`}
-                    >
-                      {st === 'ALL' ? 'All' : st}
-                    </button>
-                  ))}
+                  {['ALL', 'ACTIVE', 'PENDING_APPROVAL', 'SUSPENDED'].map((st) => {
+                    const isActive = theatreStatusFilter === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setTheatreStatusFilter(st)}
+                        className={`relative px-3 py-1.5 rounded-full font-label text-label-sm transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                          isActive
+                            ? 'text-on-primary'
+                            : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="partner-status-pill"
+                            transition={SPRING_PILL}
+                            className="absolute inset-0 rounded-full bg-primary shadow-violet-glow"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="relative z-10">{st === 'ALL' ? 'All' : st}</span>
+                      </button>
+                    );
+                  })}
                 </div>
                 <div className="w-full sm:w-64">
                   <Input
@@ -414,12 +446,19 @@ export default function PartnerPage() {
                 ))}
               </div>
             )}
-          </section>
+          </motion.section>
         )}
 
         {/* Panel 2: Add Screen & Seat Layout Builder */}
         {tab === 'screen' && (
-          <section className="flex flex-col gap-6">
+          <motion.section
+            key="partner-screen"
+            variants={PANEL_VARIANTS}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex flex-col gap-6"
+          >
             <div>
               <h1 className="font-headline text-headline-lg text-on-surface">Add Screen & Seat Layout Builder</h1>
               <p className="font-body text-body-md text-on-surface-variant">
@@ -603,12 +642,19 @@ export default function PartnerPage() {
                 </Button>
               </div>
             </GlassCard>
-          </section>
+          </motion.section>
         )}
 
         {/* Panel 3: Schedule Show */}
         {tab === 'schedule' && (
-          <section className="flex flex-col gap-6">
+          <motion.section
+            key="partner-schedule"
+            variants={PANEL_VARIANTS}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="flex flex-col gap-6"
+          >
             <div>
               <h1 className="font-headline text-headline-lg text-on-surface">Schedule Show</h1>
               <p className="font-body text-body-md text-on-surface-variant">
@@ -722,8 +768,9 @@ export default function PartnerPage() {
                 </Button>
               </div>
             </GlassCard>
-          </section>
+          </motion.section>
         )}
+        </AnimatePresence>
       </main>
 
       {/* Register New Theatre Modal */}

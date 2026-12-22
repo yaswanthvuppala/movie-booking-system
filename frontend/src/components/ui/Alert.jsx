@@ -1,3 +1,6 @@
+import { motion } from 'framer-motion';
+import { EASE_IOS_MICRO, SPRING_SHEET } from '../../lib/motion';
+
 const ALERT_STYLES = {
   error: {
     box: 'bg-danger-container border-danger/35 text-on-danger-container',
@@ -22,14 +25,29 @@ export default function Alert({ type = 'info', children, className = '' }) {
   const style = ALERT_STYLES[type] || ALERT_STYLES.info;
 
   return (
-    <div
+    <motion.div
       role={type === 'error' ? 'alert' : 'status'}
-      className={`rounded border backdrop-blur-md px-4 py-3.5 flex items-start gap-3 font-body text-body-md ${style.box} ${className}`}
+      initial={{ opacity: 0, y: -6, scale: 0.985 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        scale: 1,
+        transition: {
+          opacity: { duration: 0.2, ease: EASE_IOS_MICRO },
+          y: SPRING_SHEET,
+          scale: SPRING_SHEET,
+        },
+      }}
+      style={{
+        backdropFilter: 'blur(20px) saturate(180%)',
+        WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+      }}
+      className={`rounded border px-4 py-3.5 flex items-start gap-3 font-body text-body-md ${style.box} ${className}`}
     >
       <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">
         {style.icon}
       </span>
       <div className="flex-1">{children}</div>
-    </div>
+    </motion.div>
   );
 }

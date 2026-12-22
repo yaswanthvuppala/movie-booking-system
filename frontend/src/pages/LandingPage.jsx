@@ -199,7 +199,7 @@ export default function LandingPage() {
             </div>
 
             {/* Primary focal poster card */}
-            <div className="relative z-10 w-64 sm:w-72 aspect-[2/3] rounded-xl overflow-hidden border border-white/20 shadow-glass -rotate-2 animate-float-slow group">
+            <div className="relative z-10 w-64 sm:w-72 aspect-[2/3] rounded-xl overflow-hidden border border-white/20 shadow-glass -rotate-2 animate-float-slow group transition-transform ease-ios-micro duration-surface-enter active:scale-[0.97]">
               {heroPrimaryMovie ? (
                 <Link to={`/movies/${heroPrimaryMovie.id}/shows`} className="block w-full h-full">
                   <MoviePoster

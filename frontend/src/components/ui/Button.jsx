@@ -35,7 +35,7 @@ export default function Button({
     <Component
       {...resolvedProps}
       {...props}
-      className={`inline-flex items-center justify-center gap-2 font-label transition-all duration-state-change active:scale-[0.99] focus-visible:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none ${
+      className={`inline-flex items-center justify-center gap-2 font-label transition-[transform,background-color,border-color,box-shadow,opacity] ease-ios-micro duration-state-change active:scale-[0.97] disabled:active:scale-100 focus-visible:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none ${
         VARIANTS[variant] || VARIANTS.primary
       } ${SIZES[size] || SIZES.md} ${className}`}
     >

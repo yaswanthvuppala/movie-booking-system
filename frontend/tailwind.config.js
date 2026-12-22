@@ -76,9 +76,14 @@ export default {
         'violet-glow': '0 10px 30px -6px rgba(139, 92, 246, 0.45)',
         'cyan-glow': '0 0 24px rgba(103, 232, 249, 0.25)',
       },
+      transitionTimingFunction: {
+        'ios-sheet': 'cubic-bezier(0.32, 0.72, 0, 1)',
+        'ios-micro': 'cubic-bezier(0.25, 0.46, 0.45, 0.94)',
+      },
       transitionDuration: {
-        'state-change': '160ms',
-        'surface-enter': '220ms',
+        'state-change': '200ms',
+        'surface-enter': '320ms',
+        'glass-sheet': '360ms',
       },
     },
   },

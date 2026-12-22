@@ -74,14 +74,14 @@ export default function Footer() {
             {!isPartner && !isAdmin && (
               <Link
                 to="/movies"
-                className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors"
+                className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-[transform,color] ease-ios-micro duration-state-change active:scale-[0.97]"
               >
                 Explore Movies
               </Link>
             )}
             <Link
               to={user ? '/bookings' : '/auth'}
-              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors"
+              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-[transform,color] ease-ios-micro duration-state-change active:scale-[0.97]"
             >
               My Bookings
             </Link>
@@ -89,7 +89,7 @@ export default function Footer() {
               <button
                 type="button"
                 onClick={handleAboutClick}
-                className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors"
+                className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-[transform,color] ease-ios-micro duration-state-change active:scale-[0.97]"
               >
                 About
               </button>
@@ -97,21 +97,21 @@ export default function Footer() {
             <button
               type="button"
               onClick={() => setModalKey('contact')}
-              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors"
+              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-[transform,color] ease-ios-micro duration-state-change active:scale-[0.97]"
             >
               Contact
             </button>
             <button
               type="button"
               onClick={() => setModalKey('privacy')}
-              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors"
+              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-[transform,color] ease-ios-micro duration-state-change active:scale-[0.97]"
             >
               Privacy Policy
             </button>
             <button
               type="button"
               onClick={() => setModalKey('terms')}
-              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors"
+              className="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-[transform,color] ease-ios-micro duration-state-change active:scale-[0.97]"
             >
               Terms of Service
             </button>

@@ -1,5 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from './context/AuthContext';
+import { PAGE_VARIANTS } from './lib/motion';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import LandingPage from './pages/LandingPage';
@@ -38,82 +40,93 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col text-on-surface">
       <Navbar />
-      <Routes>
-        <Route
-          path="/"
-          element={
-            <CustomerOrGuestOnly>
-              <LandingPage />
-            </CustomerOrGuestOnly>
-          }
-        />
-        <Route
-          path="/movies"
-          element={
-            <CustomerOrGuestOnly>
-              <HomePage />
-            </CustomerOrGuestOnly>
-          }
-        />
-        <Route path="/auth" element={<AuthPage />} />
-        <Route
-          path="/movies/:id/shows"
-          element={
-            <CustomerOrGuestOnly>
-              <ShowtimesPage />
-            </CustomerOrGuestOnly>
-          }
-        />
-        <Route
-          path="/shows/:id/seats"
-          element={
-            <CustomerOrGuestOnly>
-              <SeatSelectionPage />
-            </CustomerOrGuestOnly>
-          }
-        />
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={location.pathname}
+          variants={PAGE_VARIANTS}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          className="flex-1 flex flex-col"
+        >
+          <Routes location={location}>
+            <Route
+              path="/"
+              element={
+                <CustomerOrGuestOnly>
+                  <LandingPage />
+                </CustomerOrGuestOnly>
+              }
+            />
+            <Route
+              path="/movies"
+              element={
+                <CustomerOrGuestOnly>
+                  <HomePage />
+                </CustomerOrGuestOnly>
+              }
+            />
+            <Route path="/auth" element={<AuthPage />} />
+            <Route
+              path="/movies/:id/shows"
+              element={
+                <CustomerOrGuestOnly>
+                  <ShowtimesPage />
+                </CustomerOrGuestOnly>
+              }
+            />
+            <Route
+              path="/shows/:id/seats"
+              element={
+                <CustomerOrGuestOnly>
+                  <SeatSelectionPage />
+                </CustomerOrGuestOnly>
+              }
+            />
 
-        <Route
-          path="/bookings"
-          element={
-            <RequireRole role="CUSTOMER">
-              <MyBookingsPage />
-            </RequireRole>
-          }
-        />
-        <Route
-          path="/bookings/:id"
-          element={
-            <RequireRole role="CUSTOMER">
-              <CheckoutPage />
-            </RequireRole>
-          }
-        />
+            <Route
+              path="/bookings"
+              element={
+                <RequireRole role="CUSTOMER">
+                  <MyBookingsPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/bookings/:id"
+              element={
+                <RequireRole role="CUSTOMER">
+                  <CheckoutPage />
+                </RequireRole>
+              }
+            />
 
-        <Route
-          path="/profile"
-          element={
-            <RequireRole>
-              <ProfilePage />
-            </RequireRole>
-          }
-        />
+            <Route
+              path="/profile"
+              element={
+                <RequireRole>
+                  <ProfilePage />
+                </RequireRole>
+              }
+            />
 
-        <Route
-          path="/partner"
-          element={
-            <RequireRole role="PARTNER">
-              <PartnerPage />
-            </RequireRole>
-          }
-        />
+            <Route
+              path="/partner"
+              element={
+                <RequireRole role="PARTNER">
+                  <PartnerPage />
+                </RequireRole>
+              }
+            />
 
-        {/* Dedicated Admin login + console route */}
-        <Route path="/a/admin" element={<AdminPage />} />
-        <Route path="/admin" element={<Navigate to="/a/admin" replace />} />
+            {/* Dedicated Admin login + console route */}
+            <Route path="/a/admin" element={<AdminPage />} />
+            <Route path="/admin" element={<Navigate to="/a/admin" replace />} />
 
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </motion.div>
+      </AnimatePresence>
       {!hideFooter && <Footer />}
     </div>
   );

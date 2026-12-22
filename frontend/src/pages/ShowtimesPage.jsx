@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { getMovies, getMovieShows } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SPRING_PILL } from '../lib/motion';
 import MoviePoster from '../components/MoviePoster';
 import GlassCard from '../components/ui/GlassCard';
 import Button from '../components/ui/Button';
@@ -204,20 +206,31 @@ export default function ShowtimesPage() {
             </span>
             City:
           </span>
-          {cityOptions.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCity(c)}
-              className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
-                city === c
-                  ? 'bg-primary text-on-primary shadow-violet-glow border border-primary-soft/30'
-                  : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
-              }`}
-            >
-              {c === 'All' ? 'All Cities' : c}
-            </button>
-          ))}
+          {cityOptions.map((c) => {
+            const isSelected = city === c;
+            return (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setCity(c)}
+                className={`relative px-3.5 py-1.5 rounded-full font-label text-label-md transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                  isSelected
+                    ? 'text-on-primary'
+                    : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
+                }`}
+              >
+                {isSelected && (
+                  <motion.span
+                    layoutId="showtimes-city-pill"
+                    transition={SPRING_PILL}
+                    className="absolute inset-0 rounded-full bg-primary shadow-violet-glow border border-primary-soft/30"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{c === 'All' ? 'All Cities' : c}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-4 border-t border-white/10">
@@ -230,18 +243,27 @@ export default function ShowtimesPage() {
                 setDateFilter('4days');
                 setCustomDate('');
               }}
-              className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
+              className={`relative px-3.5 py-1.5 rounded-full font-label text-label-md transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] ${
                 dateFilter === '4days'
-                  ? 'bg-primary text-on-primary shadow-violet-glow'
+                  ? 'text-on-primary'
                   : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              Next 4 Days
+              {dateFilter === '4days' && (
+                <motion.span
+                  layoutId="showtimes-date-pill"
+                  transition={SPRING_PILL}
+                  className="absolute inset-0 rounded-full bg-primary shadow-violet-glow"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10">Next 4 Days</span>
             </button>
 
             {defaultDays.map((d) => {
               const key = toLocalDateKey(d);
               const count = showCountByDate.get(key) || 0;
+              const isSelected = dateFilter === key;
               return (
                 <button
                   key={key}
@@ -250,16 +272,24 @@ export default function ShowtimesPage() {
                     setDateFilter(key);
                     setCustomDate('');
                   }}
-                  className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change inline-flex items-center gap-1.5 ${
-                    dateFilter === key
-                      ? 'bg-primary text-on-primary shadow-violet-glow'
+                  className={`relative px-3.5 py-1.5 rounded-full font-label text-label-md transition-[transform,color,background-color,border-color,opacity] ease-ios-micro duration-state-change active:scale-[0.97] inline-flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'text-on-primary'
                       : count > 0
                       ? 'bg-white/[0.05] border border-white/15 text-on-surface hover:border-cyan/50'
                       : 'bg-white/[0.02] border border-white/5 text-on-surface-variant opacity-55 hover:opacity-100'
                   }`}
                 >
-                  <span>{formatDayPillLabel(d)}</span>
-                  <span className="font-mono text-label-sm opacity-80">({count})</span>
+                  {isSelected && (
+                    <motion.span
+                      layoutId="showtimes-date-pill"
+                      transition={SPRING_PILL}
+                      className="absolute inset-0 rounded-full bg-primary shadow-violet-glow"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{formatDayPillLabel(d)}</span>
+                  <span className="relative z-10 font-mono text-label-sm opacity-80">({count})</span>
                 </button>
               );
             })}
@@ -271,13 +301,21 @@ export default function ShowtimesPage() {
                   setDateFilter('all');
                   setCustomDate('');
                 }}
-                className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
+                className={`relative px-3.5 py-1.5 rounded-full font-label text-label-md transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] ${
                   dateFilter === 'all'
-                    ? 'bg-primary text-on-primary shadow-violet-glow'
+                    ? 'text-on-primary'
                     : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                All Upcoming ({effectiveShows.length})
+                {dateFilter === 'all' && (
+                  <motion.span
+                    layoutId="showtimes-date-pill"
+                    transition={SPRING_PILL}
+                    className="absolute inset-0 rounded-full bg-primary shadow-violet-glow"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">All Upcoming ({effectiveShows.length})</span>
               </button>
             )}
           </div>
@@ -367,7 +405,7 @@ export default function ShowtimesPage() {
                           key={show.id}
                           to={`/shows/${show.id}/seats`}
                           state={{ movie, show }}
-                          className="group px-4 py-2.5 rounded bg-white/[0.04] hover:bg-primary border border-cyan/35 hover:border-primary-soft text-on-surface transition-all duration-state-change hover:shadow-violet-glow flex flex-col items-center min-w-[132px]"
+                          className="group px-4 py-2.5 rounded bg-white/[0.04] hover:bg-primary border border-cyan/35 hover:border-primary-soft text-on-surface transition-[transform,background-color,border-color,box-shadow] ease-ios-micro duration-state-change active:scale-[0.97] hover:shadow-violet-glow flex flex-col items-center min-w-[132px]"
                         >
                           <span className="font-mono text-label-md tabular-nums">
                             {formatTimeRange(show.start_time, show.end_time)}

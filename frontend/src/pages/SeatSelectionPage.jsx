@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { createBooking, getShowSeats } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { EASE_IOS_MICRO, SPRING_SHEET } from '../lib/motion';
 import GlassCard from '../components/ui/GlassCard';
 import Button from '../components/ui/Button';
 import Alert from '../components/ui/Alert';
@@ -345,7 +348,7 @@ export default function SeatSelectionPage() {
                                 ? `${seat.row_label}${seat.seat_number} · ${seat.seat_type} · ₹${seat.price} · Held until ${new Date(seat.held_until).toLocaleTimeString([], { timeStyle: 'short' })}`
                                 : `${seat.row_label}${seat.seat_number} · ${seat.seat_type} · ₹${seat.price}`
                             }
-                            className={`w-9 h-9 rounded-[8px] font-mono text-mono-sm tabular-nums transition-all duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${btnClass}`}
+                            className={`w-9 h-9 rounded-[8px] font-mono text-mono-sm tabular-nums transition-[transform,background-color,border-color,box-shadow,color] ease-ios-micro duration-state-change active:scale-[0.97] disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan ${btnClass}`}
                           >
                             {seat.seat_number}
                           </button>
@@ -363,43 +366,57 @@ export default function SeatSelectionPage() {
         </GlassCard>
       </main>
 
-      {/* Sticky Glassmorphic Booking Summary Bar */}
-      <footer className="fixed bottom-0 inset-x-0 z-40 px-4 sm:px-6 pb-3 pointer-events-none">
-        <div className="max-w-6xl mx-auto cb-glass-strong rounded-lg px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 pointer-events-auto">
-          <div className="flex flex-wrap items-center gap-5 w-full sm:w-auto">
-            <div className="flex flex-col">
-              <span className="font-label text-label-sm text-on-surface-variant uppercase">
-                Selected Seats ({selectedSeats.length})
-              </span>
-              <span className="font-mono text-title-md text-on-surface tabular-nums">
-                {selectedSeats.length === 0
-                  ? 'Tap available seats to select'
-                  : selectedSeats.map((s) => `${s.row_label}${s.seat_number}`).join(', ')}
-              </span>
+      {/* Sticky Glassmorphic Booking Summary Bar (portaled so route transforms never offset fixed positioning) */}
+      {createPortal(
+        <motion.footer
+          initial={{ opacity: 0, y: 28 }}
+          animate={{
+            opacity: 1,
+            y: 0,
+            transition: {
+              opacity: { duration: 0.24, ease: EASE_IOS_MICRO },
+              y: SPRING_SHEET,
+            },
+          }}
+          className="fixed bottom-0 inset-x-0 z-40 px-4 sm:px-6 pb-3 pointer-events-none"
+        >
+          <div className="max-w-6xl mx-auto cb-glass-strong rounded-lg px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 pointer-events-auto">
+            <div className="flex flex-wrap items-center gap-5 w-full sm:w-auto">
+              <div className="flex flex-col">
+                <span className="font-label text-label-sm text-on-surface-variant uppercase">
+                  Selected Seats ({selectedSeats.length})
+                </span>
+                <span className="font-mono text-title-md text-on-surface tabular-nums">
+                  {selectedSeats.length === 0
+                    ? 'Tap available seats to select'
+                    : selectedSeats.map((s) => `${s.row_label}${s.seat_number}`).join(', ')}
+                </span>
+              </div>
+              <div className="h-9 w-px bg-white/10 hidden sm:block" />
+              <div className="flex flex-col">
+                <span className="font-label text-label-sm text-on-surface-variant uppercase">Total Price</span>
+                <span className="font-headline text-title-lg text-cyan tabular-nums">
+                  ₹{totalAmount.toLocaleString('en-IN')}
+                </span>
+              </div>
             </div>
-            <div className="h-9 w-px bg-white/10 hidden sm:block" />
-            <div className="flex flex-col">
-              <span className="font-label text-label-sm text-on-surface-variant uppercase">Total Price</span>
-              <span className="font-headline text-title-lg text-cyan tabular-nums">
-                ₹{totalAmount.toLocaleString('en-IN')}
-              </span>
-            </div>
-          </div>
 
-          <Button
-            size="lg"
-            loading={submitting}
-            disabled={selectedIds.length === 0 || submitting}
-            onClick={handleProceed}
-            className="w-full sm:w-auto"
-          >
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-              confirmation_number
-            </span>
-            <span>{submitting ? 'Locking Seats...' : 'Continue to Checkout'}</span>
-          </Button>
-        </div>
-      </footer>
+            <Button
+              size="lg"
+              loading={submitting}
+              disabled={selectedIds.length === 0 || submitting}
+              onClick={handleProceed}
+              className="w-full sm:w-auto"
+            >
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                confirmation_number
+              </span>
+              <span>{submitting ? 'Locking Seats...' : 'Continue to Checkout'}</span>
+            </Button>
+          </div>
+        </motion.footer>,
+        document.body
+      )}
     </div>
   );
 }

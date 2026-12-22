@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
+import { AnimatePresence, motion } from 'framer-motion';
 import { googleLogin, loginUser, registerUser, sendEmailOTP, verifyEmailOTP } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { PANEL_VARIANTS, SPRING_PILL } from '../lib/motion';
 import GlassCard from '../components/ui/GlassCard';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Alert from '../components/ui/Alert';
+
+const AUTH_TABS = [
+  { id: 'login', label: 'Sign In' },
+  { id: 'otp', label: 'Email OTP' },
+  { id: 'register', label: 'Register' },
+];
 
 const hasGoogleClientId = Boolean((import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim());
 
@@ -273,216 +281,214 @@ export default function AuthPage() {
             aria-label="Authentication mode"
             className="grid grid-cols-3 gap-1.5 bg-bg-secondary/90 border border-white/10 rounded p-1"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'login'}
-              onClick={() => switchMode('login')}
-              className={`py-2 rounded-sm font-label text-label-md transition-all duration-state-change ${
-                mode === 'login'
-                  ? 'bg-surface-elevated text-on-surface border border-white/15 shadow-sm'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'otp'}
-              onClick={() => switchMode('otp')}
-              className={`py-2 rounded-sm font-label text-label-md transition-all duration-state-change ${
-                mode === 'otp'
-                  ? 'bg-surface-elevated text-on-surface border border-white/15 shadow-sm'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Email OTP
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'register'}
-              onClick={() => switchMode('register')}
-              className={`py-2 rounded-sm font-label text-label-md transition-all duration-state-change ${
-                mode === 'register'
-                  ? 'bg-surface-elevated text-on-surface border border-white/15 shadow-sm'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Register
-            </button>
+            {AUTH_TABS.map((t) => {
+              const isActive = mode === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => switchMode(t.id)}
+                  className={`relative py-2 rounded-sm font-label text-label-md transition-[transform,color] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                    isActive
+                      ? 'text-on-surface'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="auth-mode-pill"
+                      transition={SPRING_PILL}
+                      className="absolute inset-0 rounded-sm cb-pill-frosted"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{t.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           {otpNotice && mode === 'otp' && <Alert type="info">{otpNotice}</Alert>}
           {error && <Alert type="error">{error}</Alert>}
 
-          {mode === 'otp' ? (
-            otpStep === 'email' ? (
-              <form onSubmit={handleSendOTP} className="flex flex-col gap-5">
-                <Input
-                  label="Email"
-                  name="otp_email"
-                  autoComplete="email"
-                  icon="mail"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="aarav@cinebook.in"
-                />
-                <Button type="submit" loading={loading} disabled={loading || otpCooldown > 0} size="lg" className="w-full mt-1">
-                  {loading
-                    ? 'Sending code...'
-                    : otpCooldown > 0
-                    ? `Send Verification Code (${otpCooldown}s)`
-                    : 'Send Verification Code'}
-                </Button>
-              </form>
-            ) : (
-              <form onSubmit={handleVerifyOTP} className="flex flex-col gap-5">
-                <div className="flex items-center justify-between gap-3 rounded-sm bg-white/[0.04] border border-white/10 px-4 py-2.5">
-                  <span className="font-mono text-body-sm text-on-surface truncate">{email}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOtpStep('email');
-                      setOtpCode('');
-                      setOtpLocked(false);
-                      setOtpNotice('');
-                      setError('');
-                    }}
-                    className="font-label text-label-sm text-cyan hover:underline shrink-0"
-                  >
-                    Change email
-                  </button>
-                </div>
-
-                <Input
-                  label="6-Digit Verification Code"
-                  name="otp_code"
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  icon="pin"
-                  type="text"
-                  maxLength={6}
-                  required
-                  value={otpCode}
-                  onChange={(e) => {
-                    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
-                    setOtpCode(digitsOnly);
-                  }}
-                  placeholder="000000"
-                />
-
-                <Button
-                  type="submit"
-                  loading={loading}
-                  disabled={loading || otpLocked || otpCode.length !== 6}
-                  size="lg"
-                  className="w-full mt-1"
-                >
-                  {loading ? 'Verifying...' : 'Verify & Sign In'}
-                </Button>
-
-                <div className="flex items-center justify-between text-body-sm">
-                  <span className="text-on-surface-variant">Didn&apos;t receive the code?</span>
-                  <button
-                    type="button"
-                    disabled={loading || otpCooldown > 0}
-                    onClick={handleResendOTP}
-                    className="font-label text-label-md text-primary-soft hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
-                  >
-                    {otpCooldown > 0 ? `Resend code in ${otpCooldown}s` : 'Resend code'}
-                  </button>
-                </div>
-              </form>
-            )
-          ) : (
-            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-              {mode === 'register' && (
-                <>
-                  <div className="flex flex-col gap-2">
-                    <span className="font-label text-label-md text-on-surface">Account Type</span>
-                    <div className="grid grid-cols-2 gap-3">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={`${mode}:${mode === 'otp' ? otpStep : 'form'}`}
+              variants={PANEL_VARIANTS}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              {mode === 'otp' ? (
+                otpStep === 'email' ? (
+                  <form onSubmit={handleSendOTP} className="flex flex-col gap-5">
+                    <Input
+                      label="Email"
+                      name="otp_email"
+                      autoComplete="email"
+                      icon="mail"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="aarav@cinebook.in"
+                    />
+                    <Button type="submit" loading={loading} disabled={loading || otpCooldown > 0} size="lg" className="w-full mt-1">
+                      {loading
+                        ? 'Sending code...'
+                        : otpCooldown > 0
+                        ? `Send Verification Code (${otpCooldown}s)`
+                        : 'Send Verification Code'}
+                    </Button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleVerifyOTP} className="flex flex-col gap-5">
+                    <div className="flex items-center justify-between gap-3 rounded-sm bg-white/[0.04] border border-white/10 px-4 py-2.5">
+                      <span className="font-mono text-body-sm text-on-surface truncate">{email}</span>
                       <button
                         type="button"
-                        onClick={() => setRole('CUSTOMER')}
-                        className={`rounded border px-3.5 py-3 text-left transition-all duration-state-change ${
-                          role === 'CUSTOMER'
-                            ? 'bg-primary-container border-primary text-on-primary-container shadow-sm'
-                            : 'bg-bg-secondary/70 border-white/10 text-on-surface-variant hover:text-on-surface hover:border-white/20'
-                        }`}
+                        onClick={() => {
+                          setOtpStep('email');
+                          setOtpCode('');
+                          setOtpLocked(false);
+                          setOtpNotice('');
+                          setError('');
+                        }}
+                        className="font-label text-label-sm text-cyan hover:underline transition-transform ease-ios-micro duration-state-change active:scale-[0.97] shrink-0"
                       >
-                        <span className="block font-label text-label-md">Customer</span>
-                        <span className="block font-body text-body-sm opacity-80">Book movie tickets</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRole('PARTNER')}
-                        className={`rounded border px-3.5 py-3 text-left transition-all duration-state-change ${
-                          role === 'PARTNER'
-                            ? 'bg-primary-container border-primary text-on-primary-container shadow-sm'
-                            : 'bg-bg-secondary/70 border-white/10 text-on-surface-variant hover:text-on-surface hover:border-white/20'
-                        }`}
-                      >
-                        <span className="block font-label text-label-md">Partner</span>
-                        <span className="block font-body text-body-sm opacity-80">Manage theatres & shows</span>
+                        Change email
                       </button>
                     </div>
-                  </div>
+
+                    <Input
+                      label="6-Digit Verification Code"
+                      name="otp_code"
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
+                      icon="pin"
+                      type="text"
+                      maxLength={6}
+                      required
+                      value={otpCode}
+                      onChange={(e) => {
+                        const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
+                        setOtpCode(digitsOnly);
+                      }}
+                      placeholder="000000"
+                    />
+
+                    <Button
+                      type="submit"
+                      loading={loading}
+                      disabled={loading || otpLocked || otpCode.length !== 6}
+                      size="lg"
+                      className="w-full mt-1"
+                    >
+                      {loading ? 'Verifying...' : 'Verify & Sign In'}
+                    </Button>
+
+                    <div className="flex items-center justify-between text-body-sm">
+                      <span className="text-on-surface-variant">Didn&apos;t receive the code?</span>
+                      <button
+                        type="button"
+                        disabled={loading || otpCooldown > 0}
+                        onClick={handleResendOTP}
+                        className="font-label text-label-md text-primary-soft hover:underline transition-[transform,opacity] ease-ios-micro duration-state-change active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
+                      >
+                        {otpCooldown > 0 ? `Resend code in ${otpCooldown}s` : 'Resend code'}
+                      </button>
+                    </div>
+                  </form>
+                )
+              ) : (
+                <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+                  {mode === 'register' && (
+                    <>
+                      <div className="flex flex-col gap-2">
+                        <span className="font-label text-label-md text-on-surface">Account Type</span>
+                        <div className="grid grid-cols-2 gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setRole('CUSTOMER')}
+                            className={`rounded border px-3.5 py-3 text-left transition-[transform,background-color,border-color,color,box-shadow] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                              role === 'CUSTOMER'
+                                ? 'bg-primary-container border-primary text-on-primary-container shadow-sm'
+                                : 'bg-bg-secondary/70 border-white/10 text-on-surface-variant hover:text-on-surface hover:border-white/20'
+                            }`}
+                          >
+                            <span className="block font-label text-label-md">Customer</span>
+                            <span className="block font-body text-body-sm opacity-80">Book movie tickets</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRole('PARTNER')}
+                            className={`rounded border px-3.5 py-3 text-left transition-[transform,background-color,border-color,color,box-shadow] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                              role === 'PARTNER'
+                                ? 'bg-primary-container border-primary text-on-primary-container shadow-sm'
+                                : 'bg-bg-secondary/70 border-white/10 text-on-surface-variant hover:text-on-surface hover:border-white/20'
+                            }`}
+                          >
+                            <span className="block font-label text-label-md">Partner</span>
+                            <span className="block font-body text-body-sm opacity-80">Manage theatres & shows</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <Input
+                        label="Full Name"
+                        name="name"
+                        autoComplete="name"
+                        icon="person"
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Aarav Mehta"
+                      />
+                    </>
+                  )}
 
                   <Input
-                    label="Full Name"
-                    name="name"
-                    autoComplete="name"
-                    icon="person"
-                    type="text"
+                    label="Email"
+                    name="email"
+                    autoComplete="email"
+                    icon="mail"
+                    type="email"
                     required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Aarav Mehta"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="aarav@cinebook.in"
                   />
-                </>
+
+                  <Input
+                    label="Password"
+                    name="password"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    icon="lock"
+                    type="password"
+                    allowTogglePassword
+                    required
+                    minLength={mode === 'register' ? 8 : 1}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
+                  />
+
+                  <Button type="submit" loading={loading} size="lg" className="w-full mt-1">
+                    {loading
+                      ? 'Please wait...'
+                      : mode === 'login'
+                      ? 'Sign In to CineBook'
+                      : role === 'PARTNER'
+                      ? 'Create Partner Account'
+                      : 'Create Customer Account'}
+                  </Button>
+                </form>
               )}
-
-              <Input
-                label="Email"
-                name="email"
-                autoComplete="email"
-                icon="mail"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="aarav@cinebook.in"
-              />
-
-              <Input
-                label="Password"
-                name="password"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                icon="lock"
-                type="password"
-                allowTogglePassword
-                required
-                minLength={mode === 'register' ? 8 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
-              />
-
-              <Button type="submit" loading={loading} size="lg" className="w-full mt-1">
-                {loading
-                  ? 'Please wait...'
-                  : mode === 'login'
-                  ? 'Sign In to CineBook'
-                  : role === 'PARTNER'
-                  ? 'Create Partner Account'
-                  : 'Create Customer Account'}
-              </Button>
-            </form>
-          )}
+            </motion.div>
+          </AnimatePresence>
 
           {/* Google Sign-In works for both new and returning users across all tabs */}
           <div className="flex flex-col gap-4 pt-1">

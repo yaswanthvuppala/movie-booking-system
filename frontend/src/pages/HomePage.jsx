@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { getMovies } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SPRING_PILL } from '../lib/motion';
 import MoviePoster from '../components/MoviePoster';
 import GlassCard from '../components/ui/GlassCard';
 import Button from '../components/ui/Button';
@@ -123,7 +125,7 @@ export default function HomePage() {
         {featured && (
           <Link
             to={`/movies/${featured.id}/shows`}
-            className="hidden md:block relative z-10 shrink-0 w-44 aspect-[2/3] rounded-md overflow-hidden border border-white/15 shadow-glass group"
+            className="hidden md:block relative z-10 shrink-0 w-44 aspect-[2/3] rounded-md overflow-hidden border border-white/15 shadow-glass group transition-transform ease-ios-micro duration-surface-enter hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <MoviePoster title={featured.title} language={featured.language} posterUrl={featured.poster_url} />
           </Link>
@@ -140,20 +142,31 @@ export default function HomePage() {
               </span>
               City:
             </span>
-            {cityOptions.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setCity(c)}
-                className={`px-3.5 py-1.5 rounded-full font-label text-label-md transition-all duration-state-change ${
-                  city === c
-                    ? 'bg-primary text-on-primary shadow-violet-glow border border-primary-soft/30'
-                    : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
-                }`}
-              >
-                {c === 'All' ? 'All Cities' : c}
-              </button>
-            ))}
+            {cityOptions.map((c) => {
+              const isSelected = city === c;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCity(c)}
+                  className={`relative px-3.5 py-1.5 rounded-full font-label text-label-md transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                    isSelected
+                      ? 'text-on-primary'
+                      : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="home-city-pill"
+                      transition={SPRING_PILL}
+                      className="absolute inset-0 rounded-full bg-primary shadow-violet-glow border border-primary-soft/30"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{c === 'All' ? 'All Cities' : c}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="relative w-full lg:w-72">
@@ -189,20 +202,31 @@ export default function HomePage() {
         {languages.length > 1 && (
           <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/10">
             <span className="font-label text-label-md text-on-surface-variant mr-1">Language:</span>
-            {languages.map((lang) => (
-              <button
-                key={lang}
-                type="button"
-                onClick={() => setSelectedLang(lang)}
-                className={`px-3.5 py-1 rounded-full font-label text-label-sm transition-all duration-state-change ${
-                  selectedLang === lang
-                    ? 'bg-cyan/15 border border-cyan/40 text-cyan'
-                    : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
-                }`}
-              >
-                {lang}
-              </button>
-            ))}
+            {languages.map((lang) => {
+              const isSelected = selectedLang === lang;
+              return (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => setSelectedLang(lang)}
+                  className={`relative px-3.5 py-1 rounded-full font-label text-label-sm transition-[transform,color,background-color] ease-ios-micro duration-state-change active:scale-[0.97] ${
+                    isSelected
+                      ? 'text-cyan'
+                      : 'bg-white/[0.04] border border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-white/[0.08]'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="home-lang-pill"
+                      transition={SPRING_PILL}
+                      className="absolute inset-0 rounded-full bg-cyan/15 border border-cyan/40 backdrop-blur-md"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{lang}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </GlassCard>
