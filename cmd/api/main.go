@@ -54,10 +54,20 @@ func main() {
 	authService.ConfigureGoogleAuth(cfg.GoogleClientID, service.NewGoogleTokenVerifier())
 
 	var emailSender notification.EmailSender
-	if cfg.ResendAPIKey != "" {
+	switch {
+	case cfg.SMTPHost != "" && cfg.SMTPUser != "" && cfg.SMTPPass != "":
+		emailSender = notification.NewSMTPEmailSender(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPass, cfg.EmailFrom)
+		slog.Info("email sender: SMTP", "host", cfg.SMTPHost, "port", cfg.SMTPPort)
+	case cfg.ResendAPIKey != "":
+		if cfg.SMTPHost != "" || cfg.SMTPUser != "" || cfg.SMTPPass != "" {
+			slog.Warn("incomplete SMTP configuration; falling back to Resend")
+		}
 		emailSender = notification.NewResendEmailSender(cfg.ResendAPIKey, cfg.EmailFrom)
 		log.Println("email sender: Resend")
-	} else {
+	default:
+		if cfg.SMTPHost != "" || cfg.SMTPUser != "" || cfg.SMTPPass != "" {
+			slog.Warn("incomplete SMTP configuration; falling back to LogEmailSender")
+		}
 		emailSender = notification.NewLogEmailSender()
 		log.Println("email sender: LogEmailSender (local dev fallback)")
 	}

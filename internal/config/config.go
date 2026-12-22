@@ -26,6 +26,10 @@ type Config struct {
 
     GoogleClientID string
     OTPSecret      string
+    SMTPHost       string
+    SMTPPort       int
+    SMTPUser       string
+    SMTPPass       string
     ResendAPIKey   string
     EmailFrom      string
 
@@ -63,6 +67,10 @@ func LoadConfig() (*Config, error) {
         WebhookSecret:         os.Getenv("WEBHOOK_SECRET"),
         GoogleClientID:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
         OTPSecret:             strings.TrimSpace(os.Getenv("OTP_SECRET")),
+        SMTPHost:              strings.TrimSpace(os.Getenv("SMTP_HOST")),
+        SMTPPort:              parsePositiveIntEnv("SMTP_PORT", 587),
+        SMTPUser:              strings.TrimSpace(os.Getenv("SMTP_USER")),
+        SMTPPass:              strings.TrimSpace(os.Getenv("SMTP_PASS")),
         ResendAPIKey:          strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
         EmailFrom:             strings.TrimSpace(os.Getenv("EMAIL_FROM")),
         AdminName:             os.Getenv("ADMIN_NAME"),

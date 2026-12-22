@@ -59,8 +59,28 @@ func TestLoadConfig_AuthDefaultsAndDistinctOTPSecret(t *testing.T) {
 		if cfg.OTPSecret != "separate-otp-secret" ||
 			cfg.GoogleClientID != "client-id.apps.googleusercontent.com" ||
 			cfg.ResendAPIKey != "re_test_123" ||
-			cfg.EmailFrom != "CineBook <auth@cinebook.in>" {
+			cfg.EmailFrom != "CineBook <auth@cinebook.in>" ||
+			cfg.SMTPPort != 587 {
 			t.Fatalf("unexpected auth config values: %+v", cfg)
+		}
+	})
+
+	t.Run("loads SMTP config", func(t *testing.T) {
+		setBaseEnv(t)
+		t.Setenv("SMTP_HOST", "smtp.gmail.com")
+		t.Setenv("SMTP_PORT", "465")
+		t.Setenv("SMTP_USER", "sender@gmail.com")
+		t.Setenv("SMTP_PASS", "abcd1234")
+
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("expected LoadConfig to succeed, got %v", err)
+		}
+		if cfg.SMTPHost != "smtp.gmail.com" ||
+			cfg.SMTPPort != 465 ||
+			cfg.SMTPUser != "sender@gmail.com" ||
+			cfg.SMTPPass != "abcd1234" {
+			t.Fatalf("unexpected SMTP config values: %+v", cfg)
 		}
 	})
 }
